@@ -1,0 +1,168 @@
+# TarazedCad sample: Pillow block - a bearing housing and its shop drawings
+# Run:  TarazedCad --script samples/pillow_block.apxs        (writes pillow_block.pdf / pillow_block.dxf in the current folder)
+#       TarazedCad --script samples/pillow_block.apxs --gui --workspace drawing      (opens the Drawing workspace)
+# The housing is built first (foot, pedestal, the ring round the bearing, bolt holes, grease hole), then the bearing
+# and a grease nipple; then three sheets are drawn from it: the housing, the bearing's rings, and two sections.
+# Everything is ordinary operator calls, so the drawings stay associative: change a parameter
+# (e.g. "param L = 170 mm") and export again.
+
+# ---- driving parameters -------------------------------------------------
+param L = 150 mm
+param W = 46 mm
+param base_t = 16 mm
+param hc = 54 mm
+param od = 86 mm
+param bore = 52 mm
+param shaft = 25 mm
+param bolt_d = 13 mm
+param corner = 10 mm
+
+# ---- housing ------------------------------------------------------------
+# The foot: a plate with rounded corners, its underside on the XY plane (the mounting face).
+ops.feature.box(length="L", width="W", height="base_t", name="Foot")
+ops.select.edges(body="Body1", kind="Z")
+ops.feature.fillet(radius="corner", name="Foot Corners")
+
+# The pedestal: sketch on the mounting plane, extrude up to the shaft centre and join.
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=od/2 - 5, y2=W/2 - 4, centered=True)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.extrude(distance="hc", operation="Join", name="Pedestal")
+
+# The ring around the bearing: a cylinder along Y (the shaft's direction) as a body of its own, its two outer edges
+# broken, the bearing seat bored through it and the seat's edges broken, then joined to the foot. The pedestal is
+# cleared first where the seat will be (a little wider than the seat, so the cut ends inside the ring's metal).
+ops.feature.cylinder(y="-W/2", z="hc", axis="Y", diameter="bore + 8 mm", height="W", operation="Cut", target_bodies=["Body1"], name="Pedestal Clearance")
+ops.feature.cylinder(y="-W/2", z="hc", axis="Y", diameter="od", height="W", operation="NewBody", name="Ring")
+ops.select.edges(body="Body2", kind="circular")
+ops.feature.chamfer(distance="2.5 mm", name="Ring Chamfers")
+ops.feature.cylinder(y="-W/2", z="hc", axis="Y", diameter="bore", height="W", operation="Cut", target_bodies=["Body2"], name="Bearing Seat")
+ops.select.edges(body="Body2", kind="circular", near="0, -23, 80")
+ops.select.edges(body="Body2", kind="circular", near="0, 23, 80", extend=True)
+ops.feature.chamfer(distance="1 mm", name="Seat Chamfers")
+ops.select.item(kind="Body", key="Body1")
+ops.select.bodies(feature="Ring", extend=True)
+ops.feature.combine(operation="Union", name="Foot + Ring")
+
+# Mounting bolt holes (sketch points + hole feature).
+ops.sketch.create(plane="XY")
+ops.sketch.point(x=L/2 - 16, y=0)
+ops.sketch.point(x=-(L/2 - 16), y=0)
+ops.sketch.finish()
+ops.feature.hole(point_sketch="Sketch2", diameter="bolt_d", extent="ThroughAll", flip=True, name="Bolt Holes")
+
+# Grease hole from the top of the ring down to the seat.
+ops.feature.cylinder(z="hc", diameter="4 mm", height="od/2 + 1 mm", operation="Cut", name="Grease Hole")
+
+# ---- the bearing: two rings and nine balls, made about the Y axis and then lifted into the seat --------
+ops.feature.cylinder(y="-8 mm", axis="Y", diameter="bore", height="16 mm", operation="NewBody", name="Outer Ring")
+ops.feature.cylinder(y="-8 mm", axis="Y", diameter="bore - 8 mm", height="16 mm", operation="Cut", target_bodies=["Body3"], name="Outer Ring Bore")
+ops.feature.cylinder(y="-8 mm", axis="Y", diameter="shaft + 9 mm", height="16 mm", operation="NewBody", name="Inner Ring")
+ops.feature.cylinder(y="-8 mm", axis="Y", diameter="shaft", height="16 mm", operation="Cut", target_bodies=["Body4"], name="Shaft Bore")
+ops.feature.sphere(x="(bore + shaft)/4", diameter="9 mm", operation="NewBody", name="Ball")
+ops.select.bodies(feature="Ball")
+ops.feature.circular_pattern(axis="Y", count="9", operation="NewBody", name="Balls")
+ops.select.bodies(feature="Outer Ring")
+ops.select.bodies(feature="Inner Ring", extend=True)
+ops.select.bodies(feature="Ball", extend=True)
+ops.select.bodies(feature="Balls", extend=True)
+ops.feature.move(dz="hc", name="Seat Bearing")
+
+# ---- grease nipple (revolved) -------------------------------------------
+ops.sketch.create(plane="XZ")
+ops.sketch.line(x1=0, y1=0, x2=4, y2=0)
+ops.sketch.line(x1=4, y1=0, x2=4, y2=3)
+ops.sketch.line(x1=4, y1=3, x2=2.2, y2=3)
+ops.sketch.line(x1=2.2, y1=3, x2=2.2, y2=7)
+ops.sketch.line(x1=2.2, y1=7, x2=3, y2=8.5)
+ops.sketch.line(x1=3, y1=8.5, x2=0, y2=10)
+ops.sketch.line(x1=0, y1=10, x2=0, y2=0)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch3", index=0)
+ops.feature.revolve(axis="Z", extent="Full", operation="NewBody", name="Grease Nipple")
+ops.select.bodies(feature="Grease Nipple")
+ops.feature.move(dz="hc + od/2", name="Place Nipple")
+
+# ---- appearances ---------------------------------------------------------
+ops.body.appearance(bodies=["Body1"], material="Paint - Satin Blue")
+ops.select.bodies(feature="Outer Ring")
+ops.select.bodies(feature="Inner Ring", extend=True)
+ops.select.bodies(feature="Ball", extend=True)
+ops.select.bodies(feature="Balls", extend=True)
+ops.body.appearance(material="Steel - Polished")
+ops.select.bodies(feature="Grease Nipple")
+ops.body.appearance(material="Brass - Polished")
+
+# ==== shop drawings ========================================================
+# Dimension points are model coordinates (mm) of vertices and hole centres (a circle is found by a point on its axis:
+# of several circles on one axis, the nearest along it); placement is automatic (shorter dimensions first, so they
+# stack inside longer ones) unless an offset is given.
+
+# ---- drafting standard and title block ------------------------------------
+ops.drawing.settings(projection="Third", units="Millimeters", decimals=1, tol1=0.1, tol2=0.05, angle_tol=0.5)
+ops.drawing.title_block(company="TarazedCad Sample", title="Pillow block", part_number="PB-52", revision="A", material="Cast iron EN-GJL-250", finish="Paint, satin blue; seat and foot bare", drawn_by="TC", date="today")
+
+# ---- sheet 1: housing (Body1) ----------------------------------------------
+ops.drawing.new_sheet(size="AnsiB", orientation="Landscape", name="Housing", title="Pillow block housing", part_number="PB-52-1")
+ops.drawing.base_view(sheet="Housing", orientation="front", bodies=["Body1"], scale="1:1", position=[120, 132])
+ops.drawing.projected_view(parent="Front", direction="top")
+ops.drawing.projected_view(parent="Front", direction="right")
+ops.drawing.projected_view(parent="Front", direction="top-right", position=[300, 232], scale="1:2")
+ops.drawing.section_view(parent="Front", point=[0, 0, 54], orientation="vertical", side="right", position=[352, 132])
+ops.drawing.detail_view(parent="Section A-A", point=[0, 0, 90], radius=9, scale="3:1", position=[392, 238])
+
+# Front view: the seat and its height above the mounting face (basic: the position tolerance controls them), the foot's
+# thickness on the left, overall length last (outermost).
+ops.drawing.hole_callout(view="Front", model_point=[0, -22, 54], leader_angle=40, offset=40)
+ops.drawing.feature_control_frame(dimension="last", characteristic="parallelism", tolerance=0.05, datums="A")
+ops.drawing.dimension(view="Front", kind="vertical", model_points=[[-75, -13, 0], [0, -23, 54]], tolerance="Basic")
+ops.drawing.dimension(view="Front", kind="vertical", model_points=[[-75, -13, 0], [-75, -13, 16]])
+ops.drawing.dimension(view="Front", kind="horizontal", model_points=[[-75, -13, 0], [75, -13, 0]])
+ops.drawing.dimension(view="Front", kind="diameter", model_points=[[0, -20.5, 54]], leader_angle=140, offset=12)
+
+# Top view: bolt pattern above (basic), the foot's width on the left, a hole callout and the corner radius.
+ops.drawing.dimension(view="Top", kind="horizontal", model_points=[[-59, 0, 16], [59, 0, 16]], tolerance="Basic")
+ops.drawing.dimension(view="Top", kind="vertical", model_points=[[-65, -23, 16], [-65, 23, 16]])
+ops.drawing.hole_callout(view="Top", model_point=[59, 0, 16], leader_angle=-45, offset=12)
+ops.drawing.feature_control_frame(dimension="last", characteristic="position", tolerance=0.2, modifier="MMC", datums="A, B")
+ops.drawing.dimension(view="Top", kind="radius", model_points=[[65, 13, 16]], leader_angle=45, offset=7)
+
+# GD&T (ASME Y14.5-2018): the mounting face is datum A (flat within 0.05); the foot's front face is datum B.
+ops.drawing.datum(view="Front", model_point=[-45, -23, 0], letter="A")
+ops.drawing.feature_control_frame(view="Front", model_point=[45, -23, 0], characteristic="flatness", tolerance=0.05)
+ops.drawing.datum(view="Top", model_point=[-50, -23, 16], letter="B")
+
+# Section A-A: the ring's width, set below the view's label.
+ops.drawing.dimension(view="Section A-A", kind="horizontal", model_points=[[0, -23, 0], [0, 23, 0]], offset=-17)
+
+# A process note with a leader to the seat.
+ops.drawing.note(sheet="Housing", text="MASK THE SEAT AND THE MOUNTING\nFACE BEFORE PAINTING", position=[150, 46], leader=[128, 160])
+
+# ---- sheet 2: the bearing's rings (Body3 outer, Body4 inner) -------------------
+ops.drawing.new_sheet(size="AnsiB", orientation="Landscape", name="Rings", title="Bearing rings", part_number="PB-52-2")
+ops.drawing.base_view(sheet="Rings", orientation="front", bodies=["Body3", "Body4"], scale="2:1", position=[130, 140])
+ops.drawing.projected_view(parent="Front 2", direction="right")
+ops.drawing.projected_view(parent="Front 2", direction="top-right", position=[330, 212], scale="1:1")
+ops.drawing.dimension(view="Front 2", kind="horizontal", model_points=[[-12.5, -8, 54], [12.5, -8, 54]], prefix="Ø")
+ops.drawing.dimension(view="Front 2", kind="horizontal", model_points=[[-17, -8, 54], [17, -8, 54]], prefix="Ø")
+ops.drawing.dimension(view="Front 2", kind="horizontal", model_points=[[-22, -8, 54], [22, -8, 54]], prefix="Ø")
+ops.drawing.dimension(view="Front 2", kind="horizontal", model_points=[[-26, -8, 54], [26, -8, 54]], prefix="Ø")
+ops.drawing.dimension(view="Right 2", kind="horizontal", model_points=[[0, -8, 80], [0, 8, 80]])
+ops.drawing.note(sheet="Rings", text="RACES: GRIND AFTER HARDENING", position=[215, 64], leader=[150, 112])
+
+# ---- sheet 3: offset section and broken-out section of the housing -------------
+# The offset section B-B steps from a bolt hole to the seat's axis in one view; the broken-out section on the
+# elevation opens the foot at the other bolt hole.
+ops.drawing.new_sheet(size="AnsiB", orientation="Landscape", name="Sections", title="Pillow block housing, sections", part_number="PB-52-1")
+ops.drawing.base_view(sheet="Sections", orientation="top", bodies=["Body1"], scale="1:1", position=[120, 215], name="Plan")
+ops.drawing.section_view(parent="Plan", type="Offset", model_points=[[-59, 0, 16], [0, 12, 54]], orientation="horizontal", side="bottom", position=[120, 112])
+ops.drawing.base_view(sheet="Sections", orientation="front", bodies=["Body1"], scale="1:1", position=[320, 160], name="Elevation")
+ops.drawing.broken_out_section(view="Elevation", model_boundary=[[48, 0, -3], [70, 0, -3], [71, 0, 19], [60, 0, 23], [47, 0, 19]], point=[59, 0, 8])
+ops.drawing.dimension(view="Elevation", kind="vertical", model_points=[[75, -13, 0], [75, -13, 16]], offset=-20)
+ops.drawing.note(sheet="Sections", text="BOLT HOLES: SEE BROKEN-OUT SECTION", position=[262, 82], leader=[379, 116])
+
+# ---- output -------------------------------------------------------------------
+ops.drawing.export_pdf(file_path="pillow_block.pdf")
+ops.drawing.export_dxf(file_path="pillow_block.dxf")
+ops.history.mark_version(comment="Pillow block and its drawings built by script")

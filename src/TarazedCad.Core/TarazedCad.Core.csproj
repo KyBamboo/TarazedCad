@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TarazedCad.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <ProjectReference Include="..\TarazedCad.Kernel\TarazedCad.Kernel.csproj" />
+    <ProjectReference Include="..\TarazedCad.Sketch\TarazedCad.Sketch.csproj" />
+    <ProjectReference Include="..\TarazedCad.Render\TarazedCad.Render.csproj" />
+    <ProjectReference Include="..\TarazedCad.Step\TarazedCad.Step.csproj" />
+    <ProjectReference Include="..\TarazedCad.Kernel.Mesh\TarazedCad.Kernel.Mesh.csproj" />
+    <ProjectReference Include="..\TarazedCad.Kernel.Brep\TarazedCad.Kernel.Brep.csproj" />
+  </ItemGroup>
+</Project>

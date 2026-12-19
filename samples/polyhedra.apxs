@@ -1,0 +1,69 @@
+# TarazedCad sample: Polyhedra - a tray of many-faced shapes: the dice, their points and their faces
+# Run:  TarazedCad --script samples/polyhedra.apxs
+# CREATE > Polyhedron makes a solid with 4 to 30 flat faces. Give it a count and it makes that count's usual shape;
+# Shape lists the others there are. Every shape here is one feature, resting on a face on the tray.
+#   back row    the dice: 4, 6, 8, 10, 12 and 20 faces
+#   middle row  what can be done to the points: sharp, flat, flat in, rounded, rounded in, tumbled
+#               (the two inward ones with Points' Appearance, so that their hollows are orange)
+#   front row   faces domed and dished, a shape drawn out along its axis, a pyramid, 14 faces and 30 faces
+
+param size = 26 mm
+param step = 38 mm
+
+# ---- the tray: a plate whose top is the XY plane --------------------------------
+ops.feature.box(z="-4 mm", length="6*step + 6 mm", width="3*step + 6 mm", height="4 mm", name="Tray")
+
+# ---- back row: the dice (each count's usual shape) ------------------------------
+ops.feature.polyhedron(faces=4,  size="size", x="-2.5*step", y="step", name="Four")
+ops.feature.polyhedron(faces=6,  size="size", x="-1.5*step", y="step", name="Six")
+ops.feature.polyhedron(faces=8,  size="size", x="-0.5*step", y="step", name="Eight")
+ops.feature.polyhedron(faces=10, size="size", x="0.5*step",  y="step", name="Ten")
+ops.feature.polyhedron(faces=12, size="size", x="1.5*step",  y="step", name="Twelve")
+ops.feature.polyhedron(faces=20, size="size", x="2.5*step",  y="step", name="Twenty")
+
+# ---- middle row: the points. Point Size is how far each point is brought in. ----
+# The two inward ones take a Depth as well: Flat In sinks a hollow of flat triangles that deep into the flat cut,
+# Rounded In takes a ball out whose mouth reaches Point Size along the edges and whose bottom is Depth in from
+# where the point was. With no Depth each is as deep as Point Size.
+ops.feature.polyhedron(faces=12, size="size", x="-2.5*step", name="Sharp")
+ops.feature.polyhedron(faces=12, size="size", x="-1.5*step", points="Flat", point_size="1.5 mm", name="Flat")
+ops.feature.polyhedron(faces=12, size="size", x="-0.5*step", points="FlatIn", point_size="1.3 mm", depth="3 mm", points_appearance="Sheet Orange", name="Flat In")
+ops.feature.polyhedron(faces=12, size="size", x="0.5*step",  points="Rounded", point_size="0.8 mm", name="Rounded")
+ops.feature.polyhedron(faces=12, size="size", x="1.5*step",  points="RoundedIn", point_size="3 mm", depth="4.5 mm", points_appearance="Sheet Orange", name="Rounded In")
+ops.feature.polyhedron(faces=12, size="size", x="2.5*step",  points="Tumbled", point_size="1.2 mm", name="Tumbled")
+
+# ---- front row: the faces, and other shapes -------------------------------------
+ops.feature.polyhedron(faces=8,  size="size", x="-2.5*step", y="-step", face_style="Domed", face_depth="3 mm", name="Domed")
+ops.feature.polyhedron(faces=6,  size="size", x="-1.5*step", y="-step", face_style="Dished", face_depth="1.5 mm", name="Dished")
+ops.feature.polyhedron(faces=10, size="size", x="-0.5*step", y="-step", stretch=1.6, name="Drawn Out")
+ops.feature.polyhedron(faces=7,  size="size", x="0.5*step",  y="-step", name="Pyramid")
+ops.feature.polyhedron(faces=14, shape="Truncated Octahedron", size="size", x="1.5*step", y="-step", name="Fourteen")
+ops.feature.polyhedron(faces=30, size="size", x="2.5*step",  y="-step", name="Thirty")
+
+# ---- colours: the tray wood, the dice red, the points blue, the front row white ----
+ops.select.bodies(feature="Tray")
+ops.body.appearance(material="Wood - Maple")
+ops.select.bodies(feature="Four")
+ops.select.bodies(feature="Six", extend=True)
+ops.select.bodies(feature="Eight", extend=True)
+ops.select.bodies(feature="Ten", extend=True)
+ops.select.bodies(feature="Twelve", extend=True)
+ops.select.bodies(feature="Twenty", extend=True)
+ops.body.appearance(material="Paint - Gloss Red")
+ops.select.bodies(feature="Sharp")
+ops.select.bodies(feature="Flat", extend=True)
+ops.select.bodies(feature="Flat In", extend=True)
+ops.select.bodies(feature="Rounded", extend=True)
+ops.select.bodies(feature="Rounded In", extend=True)
+ops.select.bodies(feature="Tumbled", extend=True)
+ops.body.appearance(material="Paint - Satin Blue")
+ops.select.bodies(feature="Domed")
+ops.select.bodies(feature="Dished", extend=True)
+ops.select.bodies(feature="Drawn Out", extend=True)
+ops.select.bodies(feature="Pyramid", extend=True)
+ops.select.bodies(feature="Fourteen", extend=True)
+ops.select.bodies(feature="Thirty", extend=True)
+ops.body.appearance(material="Paint - Gloss White")
+ops.select.none()
+
+ops.wm.look(direction="-0.45, -1.25, 1.0", zoom=1.3)

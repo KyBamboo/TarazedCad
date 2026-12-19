@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The flow solver (water and airflow) as a plain library with no references: triangle meshes in, a grid of
+       speeds and pressures and the forces/pressure drop out. The Flow workspace (stage 2) is built on it. -->
+  <PropertyGroup>
+    <RootNamespace>TarazedCad.Flow</RootNamespace>
+    <AssemblyName>FlowLab.Core</AssemblyName>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+</Project>

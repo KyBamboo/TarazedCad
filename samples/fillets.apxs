@@ -1,0 +1,19 @@
+# TarazedCad sample: rounds and chamfers on curved edges (works on both kernels)
+# Run:  TarazedCad --script samples/fillets.apxs
+
+param T = 8 mm
+param r = 2 mm
+
+ops.feature.box(length="80 mm", width="50 mm", height="T", name="Plate")
+ops.feature.cylinder(center_x="-20 mm", diameter="24 mm", height="T + 14 mm", operation="Join", name="Boss")
+ops.feature.cylinder(center_x="22 mm", diameter="14 mm", height="T", operation="Cut", name="Bore")
+ops.feature.cylinder(center_x="-20 mm", diameter="8 mm", height="T + 14 mm", operation="Cut", name="Boss Hole")
+
+# Every circular edge: the boss top (convex), the boss foot (concave), the bore and boss-hole rims.
+ops.select.edges(body="Body1", kind="circular")
+ops.feature.fillet(radius="r", name="Rounds")
+# The plate outline: eight straight edges meeting at corners.
+ops.select.edges(body="Body1", kind="X")
+ops.select.edges(body="Body1", kind="Y", extend=True)
+ops.feature.chamfer(distance="1 mm", name="Top Chamfer")
+ops.body.appearance(bodies=["Body1"], material="Aluminum - Brushed")

@@ -1,0 +1,111 @@
+# TarazedCad sample: Airplane - an assembly with joints and an exploded view
+# Run:  TarazedCad --script samples/airplane.apxs --render airplane.png --env "Graphite Studio" --tone agx-contrast --view left-iso
+# The parts are made in place, turned into components and jointed: the propeller turns on the nose, the rudder swings
+# on the fin, and the wing, tail, canopy and landing gear are as-built joints. Then the airplane is taken apart with
+# explode steps. The explode is presentation only: the model is unchanged (ops.assembly.explode_reset() collapses it).
+
+param span = 1100 mm
+param chord = 190 mm
+
+# ---- fuselage: a profile on the XY plane (X along the airplane, Y its radius), turned round the X axis ----
+ops.sketch.create(plane="XY")
+ops.sketch.line(x1=0, y1=0, x2=0, y2=30)
+ops.sketch.line(x1=0, y1=30, x2=260, y2=62)
+ops.sketch.line(x1=260, y1=62, x2=520, y2=62)
+ops.sketch.line(x1=520, y1=62, x2=900, y2=14)
+ops.sketch.line(x1=900, y1=14, x2=900, y2=0)
+ops.sketch.line(x1=900, y1=0, x2=0, y2=0)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.revolve(axis="X", extent="Full", operation="NewBody", name="Fuselage")
+ops.feature.sphere(x="330 mm", z="48 mm", diameter="110 mm", operation="NewBody", name="Canopy")
+
+# ---- wing: a slab across the fuselage, its long edges rounded ---------------------
+ops.feature.box(x="390 mm", z="-50 mm", length="chord", width="span", height="18 mm", operation="NewBody", name="Wing")
+ops.select.edges(body="Body3", kind="Y")
+ops.feature.fillet(radius="7 mm", name="Wing Edges")
+
+# ---- tail: tailplane, fin, and the rudder behind the fin ---------------------------
+ops.feature.box(x="840 mm", z="10 mm", length="100 mm", width="400 mm", height="8 mm", operation="NewBody", name="Tailplane")
+ops.sketch.create(plane="XZ")
+ops.sketch.line(x1=770, y1=14, x2=870, y2=14)
+ops.sketch.line(x1=870, y1=14, x2=870, y2=170)
+ops.sketch.line(x1=870, y1=170, x2=830, y2=170)
+ops.sketch.line(x1=830, y1=170, x2=770, y2=14)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.extrude(extent="Symmetric", distance="4 mm", operation="NewBody", name="Fin")
+ops.sketch.create(plane="XZ")
+ops.sketch.line(x1=872, y1=20, x2=930, y2=30)
+ops.sketch.line(x1=930, y1=30, x2=920, y2=170)
+ops.sketch.line(x1=920, y1=170, x2=872, y2=170)
+ops.sketch.line(x1=872, y1=170, x2=872, y2=20)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch3", index=0)
+ops.feature.extrude(extent="Symmetric", distance="3 mm", operation="NewBody", name="Rudder")
+
+# ---- propeller: a spinner on the nose and a two-blade plate through it ----------------
+ops.feature.cone(x="-50 mm", axis="X", base_diameter="8 mm", top_diameter="60 mm", height="50 mm", operation="NewBody", name="Spinner")
+ops.feature.box(x="-14 mm", z="-190 mm", length="6 mm", width="34 mm", height="380 mm", operation="NewBody", name="Blades")
+
+# ---- landing gear: two legs and wheels under the wing, a small wheel under the tail ----
+ops.feature.box(x="340 mm", y="170 mm", z="-150 mm", length="16 mm", width="8 mm", height="100 mm", operation="NewBody", name="Leg L")
+ops.feature.box(x="340 mm", y="-170 mm", z="-150 mm", length="16 mm", width="8 mm", height="100 mm", operation="NewBody", name="Leg R")
+ops.feature.cylinder(x="340 mm", y="174 mm", z="-150 mm", axis="Y", diameter="80 mm", height="24 mm", operation="NewBody", name="Wheel L")
+ops.feature.cylinder(x="340 mm", y="-198 mm", z="-150 mm", axis="Y", diameter="80 mm", height="24 mm", operation="NewBody", name="Wheel R")
+ops.feature.cylinder(x="860 mm", y="-6 mm", z="-30 mm", axis="Y", diameter="30 mm", height="12 mm", operation="NewBody", name="Tail Wheel")
+
+# ---- components (bodies stay where they are) ---------------------------------
+ops.component.from_bodies(name="Fuselage", bodies=["Fuselage"])
+ops.component.from_bodies(name="Canopy", bodies=["Canopy"])
+ops.component.from_bodies(name="Wing", bodies=["Wing"])
+ops.component.from_bodies(name="Tail", bodies=["Tailplane", "Fin"])
+ops.component.from_bodies(name="Rudder", bodies=["Rudder"])
+ops.component.from_bodies(name="Propeller", bodies=["Spinner", "Blades"])
+ops.component.from_bodies(name="Landing Gear", bodies=["Leg L", "Leg R", "Wheel L", "Wheel R", "Tail Wheel"])
+
+# ---- joints -------------------------------------------------------------------
+ops.component.ground(component="Fuselage")
+# The propeller turns about the airplane's long axis; the rudder swings about its hinge line behind the fin.
+ops.assembly.joint(name="Propeller Shaft", type="Revolute", component1="Propeller", origin1="point 0 0 0", component2="Fuselage", origin2="point 0 0 0", axis="X")
+ops.assembly.joint(name="Rudder Hinge", type="Revolute", component1="Rudder", origin1="point 872 0 20", component2="Tail", origin2="point 872 0 20", axis="Z", min="-30 deg", max="30 deg")
+ops.assembly.as_built_joint(name="Wing Root", component1="Wing", component2="Fuselage")
+ops.assembly.as_built_joint(name="Tail Mount", component1="Tail", component2="Fuselage")
+ops.assembly.as_built_joint(name="Canopy Seal", component1="Canopy", component2="Fuselage")
+ops.assembly.as_built_joint(name="Gear Mount", component1="Landing Gear", component2="Wing")
+# Try: ops.assembly.drive_joint(joint="Propeller Shaft", value="60 deg")   or   ops.assembly.drive_joint(joint="Rudder Hinge", value="25 deg")
+
+# ---- colours ---------------------------------------------------------------
+ops.select.bodies(feature="Fuselage")
+ops.select.bodies(feature="Tailplane", extend=True)
+ops.select.bodies(feature="Fin", extend=True)
+ops.body.appearance(material="Paint - Gloss White")
+ops.select.bodies(feature="Wing")
+ops.select.bodies(feature="Rudder", extend=True)
+ops.select.bodies(feature="Spinner", extend=True)
+ops.body.appearance(material="Paint - Gloss Red")
+ops.select.bodies(feature="Canopy")
+ops.body.appearance(material="Glass - Blue Tint")
+ops.select.bodies(feature="Blades")
+ops.body.appearance(material="Wood - Walnut")
+ops.select.bodies(feature="Leg L")
+ops.select.bodies(feature="Leg R", extend=True)
+ops.body.appearance(material="Aluminum - Brushed")
+ops.select.bodies(feature="Wheel L")
+ops.select.bodies(feature="Wheel R", extend=True)
+ops.select.bodies(feature="Tail Wheel", extend=True)
+ops.body.appearance(material="Rubber - Black")
+ops.select.bodies(feature="Wing")
+ops.body.decal(text="SAMPLE 01", side="Top", size="34 mm", offset_y="330 mm", rotation="90 deg", color="#FFFFFF")
+ops.select.none()
+
+# ---- exploded view (played 0-100 %: propeller off, canopy up, gear down, wing down, rudder and tail back) ----
+ops.assembly.explode_step(name="Propeller off", components=["Propeller"], direction="-X", distance="160 mm")
+ops.assembly.explode_step(name="Canopy up", components=["Canopy"], direction="+Z", distance="140 mm")
+ops.assembly.explode_step(name="Gear down", components=["Landing Gear"], direction="-Z", distance="120 mm")
+ops.assembly.explode_step(name="Wing down", components=["Wing", "Landing Gear"], direction="-Z", distance="140 mm")
+ops.assembly.explode_step(name="Rudder back", components=["Rudder"], direction="+X", distance="90 mm")
+ops.assembly.explode_step(name="Tail back", components=["Tail", "Rudder"], direction="+X", distance="130 mm")
+ops.assembly.explode(amount="100%")
+# Thin dark trail lines in the render as well (they always show in the viewport):
+# ops.assembly.trail_lines(show=True, render=True)

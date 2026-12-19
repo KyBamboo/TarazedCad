@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TarazedCad.UI</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Application icon images (window icon on Linux, app-bar logo); tools/make_icon.py draws them. -->
+    <EmbeddedResource Include="..\..\assets\icon\tarazedcad-16.png;..\..\assets\icon\tarazedcad-32.png;..\..\assets\icon\tarazedcad-48.png;..\..\assets\icon\tarazedcad-64.png;..\..\assets\icon\tarazedcad-128.png;..\..\assets\icon\tarazedcad-256.png"
+                      LogicalName="TarazedCad.Icon.%(Filename)%(Extension)" />
+    <!-- The Welcome dialog's banner (tools/make_welcome_banner.py draws it): decoded and handed to the graphics when
+         the dialog is first shown, not at start-up. -->
+    <EmbeddedResource Include="..\..\assets\welcome\banner.png" LogicalName="TarazedCad.Welcome.banner.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TarazedCad.UI.Tests" />
+    <!-- The web host (web/TarazedCad.Web) drives the same Workbench through the same input bridge. -->
+    <InternalsVisibleTo Include="TarazedCad.Web" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TarazedCad.Core\TarazedCad.Core.csproj" />
+    <ProjectReference Include="..\TarazedCad.Platform\TarazedCad.Platform.csproj" />
+  </ItemGroup>
+</Project>

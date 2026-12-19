@@ -1,0 +1,132 @@
+# TarazedCad sample: Tilting stand - sheet metal: a cradle that tilts between two side plates on two screws
+# Run:  TarazedCad --script samples/tilt_stand.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/tilt_stand.apxs --exec "ops.assembly.drive_joint(joint='Tilt', value='45 deg')" --screenshot tilted.png
+#
+# THE LESSON: a part held on TWO screws that share one axis, and a row of holes that sets its angle.
+#   1. a pivot on two screws is still ONE joint: both screws lie on one line, and that line is the axis
+#   2. so the two pivot holes of each part are made by one cut that runs through both sides: they cannot be out of line
+#   3. the angle is held by a clamp screw: one hole in the moving part, and a row of holes in the fixed part on a
+#      circle about the pivot, one for each angle (hole position = pivot + radius x (cos angle, sin angle))
+#   4. where two folds meet at a corner, make them in two steps: the second fits itself between the first two bends
+#      and stops a small gap short of them (an open corner)
+# The flat patterns need the exact kernel (they are read from exact faces); the folded parts build on any.
+#
+# The base stands on the table (the plane z = 0) with a side plate (an ear) at each end. The cradle is a shallow
+# tray with a low lip at the front and a cheek at each side; it hangs between the ears on a screw through each cheek.
+# Plus on the joint leans the cradle back: its front goes down, so what stands on it rests against the lip.
+
+# ---- driving parameters ------------------------------------------------------------------------
+# (the two outlines below are drawn with plain numbers: 120 x 80 for the base, 116 x 90 for the cradle)
+# how far the base's ears stand off the table
+param ear = 85 mm
+# the pivot screws' height off the table, and how far back from the base's front edge they are
+param pivot_h = 55 mm
+param pivot_y = 40 mm
+# the cradle's cheeks and its front lip
+param cheek = 30 mm
+param lip = 12 mm
+# clearance holes: M5 for the two pivot screws, M4 for the clamp screw
+param screw = 5.5 mm
+param clamp = 4.5 mm
+# the clamp holes lie on a circle of this radius about the pivot
+param clamp_r = 30 mm
+
+# ---- the rule: this stand is 1.5 mm aluminium. A different sheet is a different rule, nothing else changes ----------
+# (K-factor: where in the thickness the sheet neither stretches nor shrinks when bent. 0.42 is a common figure for
+# soft aluminium on a press brake; ask the shop that bends your parts for theirs.)
+ops.sheet.rule(name="Aluminium 1.5 mm", thickness="1.5 mm", bend_radius="1.5 mm", k_factor="0.42")
+
+# ==== PART 1: the base ===========================================================================================
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=120, y2=80)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.sheet_flange(rule="Aluminium 1.5 mm", name="Base Plate")
+ops.body.rename(body="Body1", name="Base")
+# The two ears, on the short edges (the ones that run along Y), picked on the top face so they turn up.
+ops.select.edges(body="Base", kind="Y", near="0, 40, 1.5")
+ops.select.edges(body="Base", kind="Y", near="120, 40, 1.5", extend=True)
+ops.feature.sheet_edge_flange(height="ear", name="Ears")
+# The pivot holes: one cut along X through both ears, so the two screws are on one line.
+ops.feature.cylinder(x="-1 mm", y="pivot_y", z="pivot_h", axis="X", diameter="screw", height="122 mm", operation="Cut", target_bodies=["Base"], name="Pivot Holes")
+# The row of clamp holes, each one cut through both ears: the cradle level, and leaning back 15, 30 and 45 degrees.
+ops.feature.cylinder(x="-1 mm", y="pivot_y + clamp_r", z="pivot_h", axis="X", diameter="clamp", height="122 mm", operation="Cut", target_bodies=["Base"], name="Clamp Holes 0")
+ops.feature.cylinder(x="-1 mm", y="pivot_y + clamp_r * cos(15 deg)", z="pivot_h + clamp_r * sin(15 deg)", axis="X", diameter="clamp", height="122 mm", operation="Cut", target_bodies=["Base"], name="Clamp Holes 15")
+ops.feature.cylinder(x="-1 mm", y="pivot_y + clamp_r * cos(30 deg)", z="pivot_h + clamp_r * sin(30 deg)", axis="X", diameter="clamp", height="122 mm", operation="Cut", target_bodies=["Base"], name="Clamp Holes 30")
+ops.feature.cylinder(x="-1 mm", y="pivot_y + clamp_r * cos(45 deg)", z="pivot_h + clamp_r * sin(45 deg)", axis="X", diameter="clamp", height="122 mm", operation="Cut", target_bodies=["Base"], name="Clamp Holes 45")
+# Two holes in the floor to screw the stand down.
+ops.feature.cylinder(x="25 mm", y="pivot_y", z="-1 mm", diameter="clamp", height="4 mm", operation="Cut", target_bodies=["Base"], name="Floor Hole 1")
+ops.feature.cylinder(x="95 mm", y="pivot_y", z="-1 mm", diameter="clamp", height="4 mm", operation="Cut", target_bodies=["Base"], name="Floor Hole 2")
+
+# ==== PART 2: the cradle ============================================================================================
+# Made flat at the origin and moved into place afterwards. It is 116 wide: the 117 between the ears, less half a
+# millimetre of play at each side. Its front is the edge y = 0.
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=116, y2=90)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.sheet_flange(rule="Aluminium 1.5 mm", name="Cradle Plate")
+ops.body.rename(body="Body2", name="Cradle")
+# First the two cheeks, over the whole length of the sides ...
+ops.select.edges(body="Cradle", kind="Y", near="0, 45, 1.5")
+ops.select.edges(body="Cradle", kind="Y", near="116, 45, 1.5", extend=True)
+ops.feature.sheet_edge_flange(height="cheek", name="Cheeks")
+# ... then the lip, on what is left of the front edge between the two bends. It stops 0.25 mm short of each.
+ops.select.edges(body="Cradle", kind="X", near="58, 0, 1.5")
+ops.feature.sheet_edge_flange(height="lip", name="Lip")
+# The cradle's pivot holes, half way along the cheeks and 16 above the cradle's underside, and its clamp holes,
+# the clamp radius behind them. One cut through both cheeks each.
+ops.feature.cylinder(x="-1 mm", y="45 mm", z="16 mm", axis="X", diameter="screw", height="118 mm", operation="Cut", target_bodies=["Cradle"], name="Cradle Pivot Holes")
+ops.feature.cylinder(x="-1 mm", y="45 mm + clamp_r", z="16 mm", axis="X", diameter="clamp", height="118 mm", operation="Cut", target_bodies=["Cradle"], name="Cradle Clamp Holes")
+# Into place: its pivot holes (y 45, z 16) onto the base's (pivot_y, pivot_h), 0.5 mm inside the ear at x = 1.5.
+ops.select.item(kind="Body", key="Cradle")
+ops.feature.move(dx="2 mm", dy="pivot_y - 45 mm", dz="pivot_h - 16 mm", name="Cradle Into Place")
+
+ops.body.appearance(bodies=["Base"], material="Aluminum - Bead Blasted")
+ops.body.appearance(bodies=["Cradle"], material="Aluminum - Anodized Blue")
+
+# ==== the flat patterns ===============================================================================================
+# Flat Pattern lays each blank beside its part, clear of everything already there. Here each is then moved to the
+# front and down onto the floor, one behind the other with 25 mm between them.
+ops.select.item(kind="Body", key="Base")
+ops.feature.sheet_flat_pattern(name="Base Flat Pattern")
+ops.select.item(kind="Body", key="Base flat")
+ops.feature.move(dx="-231 mm", dy="-110 mm", name="Base Blank Aside")
+ops.select.item(kind="Body", key="Cradle")
+ops.feature.sheet_flat_pattern(name="Cradle Flat Pattern")
+ops.select.item(kind="Body", key="Cradle flat")
+ops.feature.move(dx="-160 mm", dy="-229.4 mm", dz="16 mm - pivot_h", name="Cradle Blank Aside")
+ops.select.none()
+# Each blank in its part's colour, so it is plain which is which.
+ops.body.appearance(bodies=["Base flat"], material="Aluminum - Bead Blasted")
+ops.body.appearance(bodies=["Cradle flat"], material="Aluminum - Anodized Blue")
+ops.sheet.flat_report(feature="Base Flat Pattern")
+ops.sheet.flat_report(feature="Cradle Flat Pattern")
+ops.export.flat_pattern(feature="Base Flat Pattern", file_path="out/tilt_stand/base_flat.dxf")
+ops.export.flat_pattern(feature="Cradle Flat Pattern", file_path="out/tilt_stand/cradle_flat.dxf")
+
+# ==== the two pivot screws ============================================================================================
+# An M5 x 12 button head screw from outside each ear, through the cheek behind it, and a nut inside the cradle.
+# Each is placed on the wall of the hole it goes through: the screw on the base's hole, the nut on the cradle's.
+# A hole through a sheet has two ends, and a part seats on one of them; "flip" seats it on the other. Look at the
+# picture after each insert: the screw's head belongs outside the ear, the nut inside the cradle.
+ops.select.faces(body="Base", normal="cylinder", near="0.7, 40, 55")
+ops.insert.hardware(part="button_iso7380", size="M5", length="12 mm", flip=True, name="Left Screw")
+ops.select.faces(body="Base", normal="cylinder", near="119.3, 40, 55")
+ops.insert.hardware(part="button_iso7380", size="M5", length="12 mm", name="Right Screw")
+ops.select.faces(body="Cradle", normal="cylinder", near="2.7, 40, 55")
+ops.insert.hardware(part="nut_iso4032", size="M5", name="Left Nut")
+ops.select.faces(body="Cradle", normal="cylinder", near="117.3, 40, 55")
+ops.insert.hardware(part="nut_iso4032", size="M5", flip=True, name="Right Nut")
+ops.select.none()
+
+# ==== components and the joint =========================================================================================
+ops.component.from_bodies(name="Base", bodies=["Base"])
+ops.component.from_bodies(name="Cradle", bodies=["Cradle"])
+ops.component.ground(component="Base")
+# ONE Revolute joint for the two screws: its axis is the left pivot hole, and the right one is on the same line.
+# The cradle can turn right round without touching the base (its corners sweep a circle 5.7 mm clear of the floor),
+# so the limits are a matter of use: 10 degrees forward to 60 back. The clamp holes line up at 0, 15, 30 and 45.
+ops.assembly.joint(name="Tilt", type="Revolute", component1="Cradle", component2="Base", origin2="body Base cylinder near 0.7 40 55", as_built=True, min="-10 deg", max="60 deg", rotation="30 deg")
+# Try: ops.assembly.drive_joint(joint="Tilt", value="45 deg")   then   ops.inspect.interference()
+ops.history.mark_version(comment="Tilting stand: base, cradle, two pivot screws on one axis, clamp holes every 15 degrees")

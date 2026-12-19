@@ -1,0 +1,98 @@
+# TarazedCad sample: Flange - a pipe flange in three sizes (configurations)
+# Run:  TarazedCad --script samples/flange.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/flange.apxs --exec "ops.config.activate(config='Small')" --exec "ops.wm.configurations()" --screenshot c.png
+#
+# One flange is built from a handful of parameters; a configuration table makes the Small, Medium and Large sizes:
+# the bore, the outside diameter, the bolt circle and the NUMBER of bolt holes (the pattern's count is a parameter),
+# and the raised sealing face, which the Small one does without. Every size is exported to STEP and its drawing to PDF
+# (each with its own part number and description in the title block).
+
+# ---- driving parameters -------------------------------------------------
+param bore = 61 mm
+param od = 165 mm
+param bc = 125 mm
+# The number of bolts is a plain number, not a length, so it is added with its unit said outright.
+ops.param.add(name="n", expression="4", unit="None")
+param bolt_d = 18 mm
+param t = 20 mm
+param hub_h = 28 mm
+
+# ---- the plate and the hub behind it ---------------------------------------
+# The plate lies on the XY plane with its sealing side up; the hub (where the pipe is welded on) hangs below it.
+ops.feature.cylinder(diameter="od", height="t", name="Plate")
+ops.select.edges(body="Body1", kind="circular")
+ops.feature.chamfer(distance="1.5 mm", name="Plate Edges")
+ops.feature.cone(z="-hub_h", base_diameter="bore + 14 mm", top_diameter="bore + 36 mm", height="hub_h", operation="Join", name="Hub")
+
+# ---- raised face: the ring the gasket sits on (one feature, so one cell of the table leaves it out) ----
+ops.feature.cylinder(z="t", diameter="bc - bolt_d - 14 mm", height="3 mm", operation="Join", name="Raised Face")
+
+# ---- the bore, right through --------------------------------------------------
+ops.feature.cylinder(z="-hub_h - 1 mm", diameter="bore", height="hub_h + t + 5 mm", operation="Cut", name="Bore")
+
+# ---- bolt holes: one drill on the bolt circle, copied round the axis n times as bodies of their own, and all of
+# them cut out of the plate. The cut takes EVERY copy the pattern makes (its "Follow the pattern" switch, which
+# comes on by itself when every copy is picked), so the size with 8 bolts gets 8 holes and none of the drills is
+# left behind. ----
+ops.feature.cylinder(x="bc/2", z="-1 mm", diameter="bolt_d", height="t + 11 mm", operation="NewBody", name="Drill")
+ops.select.bodies(feature="Drill")
+ops.feature.circular_pattern(axis="Z", count="n", operation="NewBody", name="Drills")
+ops.select.item(kind="Body", key="Body1")
+ops.select.bodies(feature="Drill", extend=True)
+ops.select.bodies(feature="Drills", extend=True)
+ops.feature.combine(operation="Subtract", name="Bolt Holes")
+
+# ---- appearance ---------------------------------------------------------------
+ops.body.appearance(bodies=["Body1"], material="Steel - Stainless Brushed")
+ops.select.none()
+
+# ---- configuration table -------------------------------------------------
+ops.config.add(name="Small", part_number="FL-025", description="Flange for 1 inch pipe, flat face, 4 bolts")
+ops.config.add(name="Medium", part_number="FL-050", description="Flange for 2 inch pipe, raised face, 4 bolts")
+ops.config.add(name="Large", part_number="FL-100", description="Flange for 4 inch pipe, raised face, 8 bolts")
+ops.config.add_column(kind="parameter", target="bore")
+ops.config.add_column(kind="parameter", target="od")
+ops.config.add_column(kind="parameter", target="bc")
+ops.config.add_column(kind="parameter", target="n")
+ops.config.add_column(kind="parameter", target="bolt_d")
+ops.config.add_column(kind="parameter", target="t")
+ops.config.add_column(kind="suppression", target="Raised Face")
+ops.config.add_column(kind="appearance", target="Body1")
+ops.config.add_column(kind="document", target="Finish")
+
+# Base design ("Default"): the Medium size.
+ops.config.set_cell(config="Default", column="Body1.appearance", value="Steel - Stainless Brushed")
+ops.config.set_cell(config="Default", column="Finish", value="Machined, sealing face Ra 3.2")
+
+ops.config.set_cell(config="Small", column="bore", value="34 mm")
+ops.config.set_cell(config="Small", column="od", value="115 mm")
+ops.config.set_cell(config="Small", column="bc", value="85 mm")
+ops.config.set_cell(config="Small", column="bolt_d", value="14 mm")
+ops.config.set_cell(config="Small", column="t", value="16 mm")
+ops.config.set_cell(config="Small", column="Raised Face.suppressed", value="suppressed")
+ops.config.set_cell(config="Small", column="Body1.appearance", value="Zinc - Galvanized")
+ops.config.set_cell(config="Small", column="Finish", value="Galvanized, flat face")
+
+ops.config.set_cell(config="Medium", column="bore", value="61 mm")
+
+ops.config.set_cell(config="Large", column="bore", value="115 mm")
+ops.config.set_cell(config="Large", column="od", value="220 mm")
+ops.config.set_cell(config="Large", column="bc", value="180 mm")
+ops.config.set_cell(config="Large", column="n", value="8")
+ops.config.set_cell(config="Large", column="t", value="22 mm")
+ops.config.set_cell(config="Large", column="Body1.appearance", value="Steel - Black Oxide")
+ops.config.set_cell(config="Large", column="Finish", value="Black oxide, sealing face Ra 3.2")
+
+# ---- drawing: the title block takes the active configuration's part number, description and finish ----
+ops.drawing.title_block(company="TarazedCad Sample", title="Pipe flange", material="Steel", drawn_by="TC", date="today")
+ops.drawing.new_sheet(size="AnsiB", name="Flange")
+ops.drawing.base_view(orientation="top", scale="1:2", position=[120, 150])
+ops.drawing.section_view(parent="Top", point=[0, 0, 0], orientation="vertical", side="right", position=[270, 150])
+ops.drawing.projected_view(parent="Top", direction="top-right", position=[350, 215], scale="1:2")
+
+# ---- check every size, export one STEP and one drawing PDF per size, show the Large flange ----
+ops.config.list(check=True)
+ops.config.export_all(pattern="{name}_{partnumber}.step", folder="out/flange")
+ops.config.export_all(pattern="{name}_{partnumber}.pdf", folder="out/flange")
+ops.config.activate(config="Large")
+ops.history.mark_version(comment="Flange family: Small, Medium and Large configurations")

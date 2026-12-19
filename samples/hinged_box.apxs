@@ -1,0 +1,133 @@
+# TarazedCad sample: Hinged box - sheet metal: a tray and a lid that opens on two pivot screws
+# Run:  TarazedCad --script samples/hinged_box.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/hinged_box.apxs --exec "ops.assembly.drive_joint(joint='Hinge', value='110 deg')" --screenshot open.png
+#       TarazedCad --script samples/hinged_box.apxs --exec "ops.assembly.explode(amount='100%')" --screenshot exploded.png
+#
+# THE LESSON: a lid on two pivot screws, and why its shape follows from the swing.
+#   1. a tray is one plate and ONE Edge Flange on all four edges: the walls stop a small gap short of each other
+#      (open corners), which is what a press brake needs
+#   2. the lid is a cover that drops over the tray: its skirts are OUTSIDE the tray's walls, so the lid is the tray's
+#      width plus two thicknesses plus the play, and the pivot screws go through skirt and wall where they overlap
+#   3. everything behind the pivot swings DOWN when the lid opens. So the pivot sits high enough that the lid's back
+#      corner clears the table at full travel, and the lid has no skirt at the back: one could not swing past the
+#      tray's back wall. Drive the joint to its end and measure (Inspect > Interference) before cutting metal
+#   4. a cut may cross a bend if its sides are square to the bend line: the cable slot at the back runs from the
+#      floor up the wall, and the flat pattern shows it as one slot across the bend line
+#   5. an exploded view shows how it goes together: lid up, screws out, nuts in
+# The flat patterns need the exact kernel (they are read from exact faces); the folded parts build on any.
+#
+# The tray stands on the table (the plane z = 0); its back wall is the one at y = 90.
+
+# ---- driving parameters ------------------------------------------------------------------------
+# (the two outlines below are drawn with plain numbers: 140 x 90 for the tray, 143 x 91.5 for the lid)
+# the tray's walls, and the lid's skirts (the lid's top is 36 off the table, so the skirts end 8 above it)
+param wall = 24 mm
+param skirt = 28 mm
+# the pivot screws: how far back from the tray's front edge and how high off the table
+param pivot_y = 82 mm
+param pivot_h = 17 mm
+# clearance holes for M3 screws
+param screw = 3.4 mm
+
+# ---- the rule: 1 mm steel. A bend of this rule takes 2 mm (radius + thickness) of the plate and of the wall --------
+ops.sheet.rule(name="Steel 1 mm", thickness="1 mm", bend_radius="1 mm", k_factor="0.44")
+
+# ==== PART 1: the tray ============================================================================================
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=140, y2=90)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.sheet_flange(rule="Steel 1 mm", name="Tray Floor")
+ops.body.rename(body="Body1", name="Tray")
+# All four walls in one Edge Flange: pick the four edges of the top face.
+ops.select.edges(body="Tray", kind="X", near="70, 0, 1")
+ops.select.edges(body="Tray", kind="X", near="70, 90, 1", extend=True)
+ops.select.edges(body="Tray", kind="Y", near="0, 45, 1", extend=True)
+ops.select.edges(body="Tray", kind="Y", near="140, 45, 1", extend=True)
+ops.feature.sheet_edge_flange(height="wall", name="Walls")
+# The pivot holes: one cut along X through both side walls.
+ops.feature.cylinder(x="-1 mm", y="pivot_y", z="pivot_h", axis="X", diameter="screw", height="142 mm", operation="Cut", target_bodies=["Tray"], name="Tray Pivot Holes")
+# The cable slot: a 12 mm wide cut that starts in the floor 8 mm before the back wall, crosses the bend and ends
+# 12 mm up the wall. Its sides are square to the bend line, so it can be laid flat. (A round hole on a bend cannot:
+# the flat pattern refuses it and says why.)
+ops.feature.box(x="70 mm", y="86.5 mm", z="-1 mm", length="12 mm", width="9 mm", height="13 mm", operation="Cut", target_bodies=["Tray"], name="Cable Slot")
+
+# ==== PART 2: the lid =============================================================================================
+# Made at the origin, top face up, and moved into place afterwards. 143 wide: the tray's 140, a skirt's thickness
+# and half a millimetre of play at each side. 91.5 long: from 1.5 in front of the tray to its back face.
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=143, y2=91.5)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.sheet_flange(rule="Steel 1 mm", name="Lid Top")
+ops.body.rename(body="Body2", name="Lid")
+# Three skirts, turned DOWN (flip): the two sides and the front. None at the back (see the lesson, point 3).
+ops.select.edges(body="Lid", kind="Y", near="0, 45, 1")
+ops.select.edges(body="Lid", kind="Y", near="143, 45, 1", extend=True)
+ops.select.edges(body="Lid", kind="X", near="71, 0, 1", extend=True)
+ops.feature.sheet_edge_flange(height="skirt", flip=True, name="Skirts")
+# The lid's pivot holes, through both side skirts: where the tray's will be once the lid is in place
+# (the lid moves by -1.5 in y and 35 up, so they are 1.5 further back and 35 lower here).
+ops.feature.cylinder(x="-1 mm", y="pivot_y + 1.5 mm", z="pivot_h - 35 mm", axis="X", diameter="screw", height="145 mm", operation="Cut", target_bodies=["Lid"], name="Lid Pivot Holes")
+ops.select.item(kind="Body", key="Lid")
+ops.feature.move(dx="-1.5 mm", dy="-1.5 mm", dz="35 mm", name="Lid Into Place")
+
+ops.body.appearance(bodies=["Tray"], material="Zinc - Galvanized")
+ops.body.appearance(bodies=["Lid"], material="Paint - Gloss Red")
+
+# ==== the flat patterns ===========================================================================================
+# Flat Pattern lays each blank beside its part, clear of everything already there. Here each is then moved to the
+# front and down onto the floor, side by side with 25 mm between them.
+ops.select.item(kind="Body", key="Tray")
+ops.feature.sheet_flat_pattern(name="Tray Flat Pattern")
+ops.select.item(kind="Body", key="Tray flat")
+ops.feature.move(dx="-283 mm", dy="-160 mm", name="Tray Blank Aside")
+ops.select.item(kind="Body", key="Lid")
+ops.feature.sheet_flat_pattern(name="Lid Flat Pattern")
+ops.select.item(kind="Body", key="Lid flat")
+ops.feature.move(dx="-74.6 mm", dy="-160 mm", dz="-35 mm", name="Lid Blank Aside")
+ops.select.none()
+# Each blank in its part's colour, so it is plain which is which.
+ops.body.appearance(bodies=["Tray flat"], material="Zinc - Galvanized")
+ops.body.appearance(bodies=["Lid flat"], material="Paint - Gloss Red")
+ops.sheet.flat_report(feature="Tray Flat Pattern")
+ops.sheet.flat_report(feature="Lid Flat Pattern")
+ops.export.flat_pattern(feature="Tray Flat Pattern", file_path="out/hinged_box/tray_flat.dxf")
+ops.export.flat_pattern(feature="Lid Flat Pattern", file_path="out/hinged_box/lid_flat.dxf")
+
+# ==== the two pivot screws ========================================================================================
+# An M3 x 8 button head screw from outside each skirt, through the tray's wall behind it, and a nut inside the tray.
+# The screw is placed on the hole in the LID's skirt (its head sits on the skirt), the nut on the hole in the TRAY's
+# wall. Each part gets its own component, named here so the exploded view can move it.
+ops.select.faces(body="Lid", normal="cylinder", near="-1, 82, 17")
+ops.insert.hardware(part="button_iso7380", size="M3", length="8 mm", flip=True, name="Left Screw")
+ops.component.rename(component="ISO 7380-1 M3x8", name="Left Screw")
+ops.select.faces(body="Lid", normal="cylinder", near="141, 82, 17")
+ops.insert.hardware(part="button_iso7380", size="M3", length="8 mm", name="Right Screw")
+ops.component.rename(component="ISO 7380-1 M3x8", name="Right Screw")
+ops.select.faces(body="Tray", normal="cylinder", near="0.5, 82, 17")
+ops.insert.hardware(part="nut_iso4032", size="M3", name="Left Nut")
+ops.component.rename(component="ISO 4032 M3", name="Left Nut")
+ops.select.faces(body="Tray", normal="cylinder", near="139.5, 82, 17")
+ops.insert.hardware(part="nut_iso4032", size="M3", flip=True, name="Right Nut")
+ops.component.rename(component="ISO 4032 M3", name="Right Nut")
+ops.select.none()
+
+# ==== components and the joint ====================================================================================
+ops.component.from_bodies(name="Tray", bodies=["Tray"])
+ops.component.from_bodies(name="Lid", bodies=["Lid"])
+ops.component.ground(component="Tray")
+# One Revolute joint for the two screws; its axis is the tray's left pivot hole ("flip" turns the axis round so that
+# plus opens the lid). 0 is shut. At 110 degrees the lid's back corner is 3 mm off the table: that, not the tray, is
+# what ends the travel.
+ops.assembly.joint(name="Hinge", type="Revolute", component1="Lid", component2="Tray", origin2="body Tray cylinder near 0.5 82 17 flip", as_built=True, min="0 deg", max="110 deg", rotation="55 deg")
+
+# ==== the exploded view (presentation only: the model does not move) ===============================================
+ops.assembly.explode_step(name="Screws out", components=["Left Screw"], direction="-X", distance="30 mm")
+ops.assembly.explode_step(name="Screws out", components=["Right Screw"], direction="+X", distance="30 mm")
+ops.assembly.explode_step(name="Nuts in", components=["Left Nut"], direction="+X", distance="20 mm")
+ops.assembly.explode_step(name="Nuts in", components=["Right Nut"], direction="-X", distance="20 mm")
+ops.assembly.explode_step(name="Lid up", components=["Lid"], direction="+Z", distance="60 mm")
+ops.assembly.explode(amount="0%")
+# Try: ops.assembly.explode(amount="100%")      and      ops.assembly.drive_joint(joint="Hinge", value="110 deg")
+ops.history.mark_version(comment="Hinged box: tray with open corners and a cable slot across a bend, lid on two pivot screws")

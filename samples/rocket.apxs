@@ -1,0 +1,63 @@
+# TarazedCad sample: Rocket - a model rocket by revolve and pattern
+# Run:  TarazedCad --script samples/rocket.apxs   (or the --demo switch)
+# Every line is an operator call exactly as the journal records it, so this file doubles as a macro.
+
+# ---- driving parameters -------------------------------------------------
+param d = 60 mm
+param body_l = 300 mm
+param base = 50 mm
+param fin_t = 4 mm
+param fin_span = 62 mm
+
+# ---- body tube: a cylinder standing on the Z axis, its lower end "base" above the pad ----
+ops.feature.cylinder(z="base", diameter="d", height="body_l", name="Body Tube")
+
+# ---- nose cone: a profile on the XZ plane, turned round the Z axis ----------------
+# A straight flank that runs into a round tip (the arc's centre is on the axis, so the tip is part of a ball).
+ops.sketch.create(plane="XZ")
+ops.sketch.line(x1=0, y1=350, x2=30, y2=350)
+ops.sketch.line(x1=30, y1=350, x2=7.874, y2=473.412)
+ops.sketch.arc(x1=7.874, y1=473.412, xm=5.134, ym=478.135, x2=0, y2=480)
+ops.sketch.line(x1=0, y1=480, x2=0, y2=350)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.revolve(axis="Z", extent="Full", operation="NewBody", name="Nose Cone")
+
+# ---- tail: the tube narrows to the engine mount, and the nozzle hangs below it -----
+ops.feature.cone(z="base - 24 mm", base_diameter="40 mm", top_diameter="d", height="24 mm", operation="NewBody", name="Boat Tail")
+ops.feature.cone(z="base - 46 mm", base_diameter="36 mm", top_diameter="22 mm", height="24 mm", operation="NewBody", name="Nozzle")
+ops.feature.cone(z="base - 46 mm", base_diameter="30 mm", top_diameter="16 mm", height="20 mm", operation="Cut", target_bodies=["Body4"], name="Nozzle Throat")
+
+# ---- fins: one fin sketched on the XZ plane, given its thickness, its edges rounded, then four round the axis ----
+ops.sketch.create(plane="XZ")
+ops.sketch.line(x1=28, y1=60, x2=28, y2=170)
+ops.sketch.line(x1=28, y1=170, x2=92, y2=70)
+ops.sketch.line(x1=92, y1=70, x2=92, y2=10)
+ops.sketch.line(x1=92, y1=10, x2=28, y2=60)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.extrude(extent="Symmetric", distance="fin_t/2", operation="NewBody", name="Fin")
+ops.select.edges(body="Body5", kind="Z")
+ops.feature.fillet(radius="1.5 mm", name="Fin Rounds")
+ops.select.bodies(feature="Fin")
+ops.feature.circular_pattern(axis="Z", count="4", operation="NewBody", name="Fins")
+
+# ---- a band round the tube and a launch lug on its side ------------------------
+ops.feature.cylinder(z="base + body_l - 70 mm", diameter="d + 1 mm", height="26 mm", operation="NewBody", name="Band")
+ops.feature.cylinder(x="24 mm", y="24 mm", z="base + 90 mm", diameter="9 mm", height="34 mm", operation="NewBody", name="Launch Lug")
+ops.feature.cylinder(x="24 mm", y="24 mm", z="base + 90 mm", diameter="6 mm", height="34 mm", operation="Cut", target_bodies=["Body10"], name="Lug Bore")
+
+# ---- colours ---------------------------------------------------------------
+ops.select.bodies(feature="Body Tube")
+ops.select.bodies(feature="Boat Tail", extend=True)
+ops.body.appearance(material="Paint - Gloss White")
+ops.select.bodies(feature="Nose Cone")
+ops.select.bodies(feature="Fin", extend=True)
+ops.select.bodies(feature="Fins", extend=True)
+ops.select.bodies(feature="Band", extend=True)
+ops.body.appearance(material="Paint - Gloss Red")
+ops.select.bodies(feature="Nozzle")
+ops.select.bodies(feature="Launch Lug", extend=True)
+ops.body.appearance(material="Paint - Matte Black")
+ops.select.none()
+ops.history.mark_version(comment="Model rocket built by script")

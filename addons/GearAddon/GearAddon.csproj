@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Example add-on: build it and copy GearAddon.dll into <app>/addons (or ~/.config/TarazedCad/addons). -->
+  <PropertyGroup>
+    <RootNamespace>GearAddon</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TarazedCad.Core\TarazedCad.Core.csproj" Private="false" />
+  </ItemGroup>
+  <!-- Convenience for the sample: drop the add-on into the app's addons folder after each build. -->
+  <Target Name="DeployToApp" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildThisFileDirectory)..\..\src\TarazedCad.App\bin\$(Configuration)\$(TargetFramework)\addons" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

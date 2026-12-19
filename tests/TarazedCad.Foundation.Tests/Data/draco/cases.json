@@ -1,0 +1,250 @@
+[
+ {
+  "name": "sphere_l4_q11",
+  "note": "DracoPy level 4, position/uv/normal bits 11/10/8",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_l5_q11",
+  "note": "DracoPy level 5, position/uv/normal bits 11/10/8",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_l7_q11",
+  "note": "DracoPy level 7, position/uv/normal bits 11/10/8",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_l10_q11",
+  "note": "DracoPy level 10, position/uv/normal bits 11/10/8",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_l8_q20",
+  "note": "DracoPy level 8, position/uv/normal bits 20/12/12",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_l9_q8",
+  "note": "DracoPy level 9, position/uv/normal bits 8/8/6",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_l6_q14_meta",
+  "note": "DracoPy level 6, position/uv/normal bits 14/12/10",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "sphere_preserve_order",
+  "note": "DracoPy preserve_order (sequential, input order)",
+  "version": "2.2",
+  "method": "sequential",
+  "points": 691,
+  "faces": 1216
+ },
+ {
+  "name": "ico_l0",
+  "note": "DracoPy level 0, unquantized normals, RGBA, generic uint16/uint32/float",
+  "version": "2.2",
+  "method": "sequential",
+  "points": 162,
+  "faces": 320
+ },
+ {
+  "name": "ico_l3",
+  "note": "DracoPy level 3, unquantized normals, RGBA, generic uint16/uint32/float",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 162,
+  "faces": 320
+ },
+ {
+  "name": "ico_l6",
+  "note": "DracoPy level 6, unquantized normals, RGBA, generic uint16/uint32/float",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 162,
+  "faces": 320
+ },
+ {
+  "name": "ico_l10",
+  "note": "DracoPy level 10, unquantized normals, RGBA, generic uint16/uint32/float",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 162,
+  "faces": 320
+ },
+ {
+  "name": "messy_l0",
+  "note": "DracoPy level 0",
+  "version": "2.2",
+  "method": "sequential",
+  "points": 91,
+  "faces": 127
+ },
+ {
+  "name": "messy_l4",
+  "note": "DracoPy level 4",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 93,
+  "faces": 127
+ },
+ {
+  "name": "messy_l5",
+  "note": "DracoPy level 5",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 93,
+  "faces": 127
+ },
+ {
+  "name": "messy_l8",
+  "note": "DracoPy level 8",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 93,
+  "faces": 127
+ },
+ {
+  "name": "messy_l10",
+  "note": "DracoPy level 10",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 93,
+  "faces": 127
+ },
+ {
+  "name": "intpos_l1",
+  "note": "DracoPy level 1, int32 positions, quantized normals",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 642,
+  "faces": 1280
+ },
+ {
+  "name": "intpos_l8",
+  "note": "DracoPy level 8, int32 positions, quantized normals",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 642,
+  "faces": 1280
+ },
+ {
+  "name": "intpos_l10",
+  "note": "DracoPy level 10, int32 positions, quantized normals",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 642,
+  "faces": 1280
+ },
+ {
+  "name": "uintpos_l6",
+  "note": "DracoPy level 6, uint32 positions",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 642,
+  "faces": 1280
+ },
+ {
+  "name": "handmade_seq_raw",
+  "note": "sequential, compressed indices, raw integer values",
+  "version": "2.2",
+  "method": "sequential",
+  "points": 42,
+  "faces": 80
+ },
+ {
+  "name": "patched_multi_parallelogram",
+  "note": "messy_l5 with the position prediction switched to multi-parallelogram",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 93,
+  "faces": 127
+ },
+ {
+  "name": "patched_plain_octahedron",
+  "note": "messy_l8 with the normal transform switched to the non-canonicalized octahedron transform",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 93,
+  "faces": 127
+ },
+ {
+  "name": "box_gltf",
+  "note": "KHR_draco_mesh_compression buffer of Box ({\"NORMAL\": 0, \"POSITION\": 1})",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 24,
+  "faces": 12
+ },
+ {
+  "name": "avocado_gltf",
+  "note": "KHR_draco_mesh_compression buffer of Avocado ({\"TEXCOORD_0\": 0, \"NORMAL\": 1, \"TANGENT\": 2, \"POSITION\": 3})",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 406,
+  "faces": 682
+ },
+ {
+  "name": "draco_test_nm_edgebreaker_1_0_0",
+  "note": "google/draco testdata/test_nm.obj.edgebreaker.1.0.0.drc",
+  "version": "2.0",
+  "method": "edgebreaker",
+  "points": 99,
+  "faces": 170
+ },
+ {
+  "name": "draco_test_nm_edgebreaker_1_1_0",
+  "note": "google/draco testdata/test_nm.obj.edgebreaker.1.1.0.drc",
+  "version": "2.1",
+  "method": "edgebreaker",
+  "points": 99,
+  "faces": 170
+ },
+ {
+  "name": "draco_test_nm_sequential_1_0_0",
+  "note": "google/draco testdata/test_nm.obj.sequential.1.0.0.drc",
+  "version": "2.0",
+  "method": "sequential",
+  "points": 97,
+  "faces": 170
+ },
+ {
+  "name": "draco_test_nm_sequential_1_1_0",
+  "note": "google/draco testdata/test_nm.obj.sequential.1.1.0.drc",
+  "version": "2.1",
+  "method": "sequential",
+  "points": 97,
+  "faces": 170
+ },
+ {
+  "name": "draco_cube_att_sub_o_2",
+  "note": "google/draco testdata/cube_att_sub_o_2.drc",
+  "version": "2.2",
+  "method": "edgebreaker",
+  "points": 26,
+  "faces": 12
+ }
+]

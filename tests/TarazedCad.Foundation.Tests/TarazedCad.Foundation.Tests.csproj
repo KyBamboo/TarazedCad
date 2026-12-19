@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Data\**\*" Exclude="Data\**\*.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+  </ItemGroup>
+</Project>

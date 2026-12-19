@@ -1,0 +1,51 @@
+# TarazedCad sample: Chair - first steps: sketch, extrude, pattern, round
+# Run:  TarazedCad --script samples/chair.apxs
+# The whole chair is made the way a first design is: draw a flat shape, pull it up into a solid, copy it where it
+# repeats, and round the edges a hand would touch.
+
+param seat = 420 mm
+param seat_h = 440 mm
+param leg = 40 mm
+param back_h = 420 mm
+
+# ---- seat: a square on the floor plane, pulled up to sitting height, corners rounded ----
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=seat/2, y2=seat/2, centered=True)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.extrude(distance="30 mm", start_offset="seat_h - 30 mm", name="Seat")
+ops.select.edges(body="Body1", kind="Z")
+ops.feature.fillet(radius="30 mm", name="Seat Corners")
+
+# ---- legs: one leg under a corner, then a 2 x 2 pattern ----------------------
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=-(seat/2 - 15), y1=-(seat/2 - 15), x2=-(seat/2 - 15 - leg), y2=-(seat/2 - 15 - leg))
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.extrude(distance="seat_h - 30 mm", operation="NewBody", name="Leg")
+ops.select.bodies(feature="Leg")
+ops.feature.rectangular_pattern(direction1="X", count1="2", spacing1="seat - 30 mm - leg", use_direction2=True, direction2="Y", count2="2", spacing2="seat - 30 mm - leg", operation="NewBody", name="Legs")
+
+# ---- back: one post above a rear leg, mirrored to the other side; two rails between them ----
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=-(seat/2 - 15), y1=seat/2 - 15 - leg, x2=-(seat/2 - 15 - leg), y2=seat/2 - 15)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch3", index=0)
+ops.feature.extrude(distance="back_h", start_offset="seat_h", operation="NewBody", name="Back Post")
+ops.select.bodies(feature="Back Post")
+ops.feature.mirror(plane="YZ", operation="NewBody", name="Other Post")
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=-(seat/2 - 15 - leg), y1=seat/2 - 45, x2=seat/2 - 15 - leg, y2=seat/2 - 25)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch4", index=0)
+ops.feature.extrude(distance="70 mm", start_offset="seat_h + back_h - 80 mm", operation="NewBody", name="Top Rail")
+ops.select.edges(body="Body8", kind="X")
+ops.feature.fillet(radius="8 mm", name="Rail Rounds")
+ops.select.bodies(feature="Top Rail")
+ops.feature.rectangular_pattern(direction1="Z", count1="2", spacing1="-150 mm", operation="NewBody", name="Lower Rail")
+
+# ---- wood ------------------------------------------------------------------
+ops.select.all()
+ops.body.appearance(material="Wood - Oak")
+ops.select.none()
+ops.history.mark_version(comment="Chair built by script")

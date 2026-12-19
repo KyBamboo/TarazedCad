@@ -1,0 +1,588 @@
+{
+  "FormatVersion": 1,
+  "Name": "sheetmetal_old",
+  "DisplayLengthUnit": "mm",
+  "Parameters": [],
+  "Features": [
+    {
+      "$type": "sketch",
+      "Plane": {
+        "Kind": "OriginXY",
+        "Flip": false
+      },
+      "Model": {
+        "Points": [
+          {
+            "Id": 1,
+            "X": 0,
+            "Y": 0,
+            "Fixed": false,
+            "IsReference": false
+          },
+          {
+            "Id": 2,
+            "X": 60,
+            "Y": 0,
+            "Fixed": false,
+            "IsReference": false
+          },
+          {
+            "Id": 3,
+            "X": 60,
+            "Y": 40,
+            "Fixed": false,
+            "IsReference": false
+          },
+          {
+            "Id": 4,
+            "X": 0,
+            "Y": 40,
+            "Fixed": false,
+            "IsReference": false
+          }
+        ],
+        "Curves": [
+          {
+            "Id": 5,
+            "Type": "Line",
+            "PointIds": [
+              1,
+              2
+            ],
+            "Radius": 0,
+            "MinorRadius": 0,
+            "Ccw": true,
+            "Construction": false,
+            "IsReference": false
+          },
+          {
+            "Id": 6,
+            "Type": "Line",
+            "PointIds": [
+              2,
+              3
+            ],
+            "Radius": 0,
+            "MinorRadius": 0,
+            "Ccw": true,
+            "Construction": false,
+            "IsReference": false
+          },
+          {
+            "Id": 7,
+            "Type": "Line",
+            "PointIds": [
+              3,
+              4
+            ],
+            "Radius": 0,
+            "MinorRadius": 0,
+            "Ccw": true,
+            "Construction": false,
+            "IsReference": false
+          },
+          {
+            "Id": 8,
+            "Type": "Line",
+            "PointIds": [
+              4,
+              1
+            ],
+            "Radius": 0,
+            "MinorRadius": 0,
+            "Ccw": true,
+            "Construction": false,
+            "IsReference": false
+          }
+        ],
+        "Constraints": [
+          {
+            "Id": 9,
+            "Type": "Horizontal",
+            "Refs": [
+              5
+            ],
+            "Value": 0,
+            "Driving": true,
+            "Sense": 0
+          },
+          {
+            "Id": 10,
+            "Type": "Horizontal",
+            "Refs": [
+              7
+            ],
+            "Value": 0,
+            "Driving": true,
+            "Sense": 0
+          },
+          {
+            "Id": 11,
+            "Type": "Vertical",
+            "Refs": [
+              6
+            ],
+            "Value": 0,
+            "Driving": true,
+            "Sense": 0
+          },
+          {
+            "Id": 12,
+            "Type": "Vertical",
+            "Refs": [
+              8
+            ],
+            "Value": 0,
+            "Driving": true,
+            "Sense": 0
+          }
+        ],
+        "NextId": 13
+      },
+      "DimensionParams": {},
+      "Projections": [],
+      "ShowProfiles": true,
+      "ShowConstraints": true,
+      "Id": "ff83b2e606f4625a",
+      "Name": "Sketch1",
+      "Suppressed": false,
+      "ComponentId": "root"
+    },
+    {
+      "$type": "sheet_flange",
+      "Profiles": [
+        {
+          "SketchId": "ff83b2e606f4625a",
+          "Region": 0,
+          "Hint": [
+            30,
+            20
+          ],
+          "Area": 2400,
+          "TextId": 0
+        }
+      ],
+      "Rule": "Fixture 2 mm",
+      "Side": "Side1",
+      "Id": "ff83b2e606f5fbcd",
+      "Name": "Plate",
+      "Suppressed": false,
+      "ComponentId": "root"
+    },
+    {
+      "$type": "sheet_edge_flange",
+      "Edges": [
+        {
+          "BodyKey": "ff83b2e606f5fbcd.0",
+          "Topo": {
+            "k": "Edge",
+            "i": 9,
+            "h": [
+              30,
+              40,
+              2
+            ],
+            "d": [
+              1,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "Height": {
+        "n": "d1",
+        "e": "25 mm"
+      },
+      "Datum": "Outer",
+      "Angle": {
+        "n": "d2",
+        "e": "90 deg"
+      },
+      "Position": "MaterialInside",
+      "Flip": false,
+      "WidthMode": "FullEdge",
+      "StartOffset": {
+        "n": "d3",
+        "e": "0 mm"
+      },
+      "EndOffset": {
+        "n": "d4",
+        "e": "0 mm"
+      },
+      "Width": {
+        "n": "d5",
+        "e": "20 mm"
+      },
+      "Corner": "Open",
+      "CornerGap": {
+        "n": "d6",
+        "e": "0.25 mm"
+      },
+      "FlipOverlap": false,
+      "Id": "ff83b2e606f68b79",
+      "Name": "Lip",
+      "Suppressed": false,
+      "ComponentId": "root"
+    },
+    {
+      "$type": "sheet_flat_pattern",
+      "Bodies": [
+        "Body1"
+      ],
+      "Placement": "Beside",
+      "Id": "ff83b2e606f78394",
+      "Name": "Flat",
+      "Suppressed": false,
+      "ComponentId": "root"
+    },
+    {
+      "$type": "box",
+      "Length": {
+        "n": "d12",
+        "e": "10 mm"
+      },
+      "Width": {
+        "n": "d13",
+        "e": "10 mm"
+      },
+      "Height": {
+        "n": "d14",
+        "e": "5 mm"
+      },
+      "X": {
+        "n": "d7",
+        "e": "30 mm"
+      },
+      "Y": {
+        "n": "d8",
+        "e": "10 mm"
+      },
+      "Z": {
+        "n": "d9",
+        "e": "2 mm"
+      },
+      "Axis": "Z",
+      "Plane": {
+        "Kind": "OriginXY",
+        "Flip": false
+      },
+      "CenterX": {
+        "n": "d10",
+        "e": "0 mm"
+      },
+      "CenterY": {
+        "n": "d11",
+        "e": "0 mm"
+      },
+      "Operation": "Join",
+      "TargetBodies": [
+        "Body1"
+      ],
+      "Id": "ff83b2e606f8954c",
+      "Name": "Tab",
+      "Suppressed": false,
+      "ComponentId": "root"
+    },
+    {
+      "$type": "box",
+      "Length": {
+        "n": "d20",
+        "e": "20 mm"
+      },
+      "Width": {
+        "n": "d21",
+        "e": "20 mm"
+      },
+      "Height": {
+        "n": "d22",
+        "e": "10 mm"
+      },
+      "X": {
+        "n": "d15",
+        "e": "100 mm"
+      },
+      "Y": {
+        "n": "d16",
+        "e": "0 mm"
+      },
+      "Z": {
+        "n": "d17",
+        "e": "0 mm"
+      },
+      "Axis": "Z",
+      "Plane": {
+        "Kind": "OriginXY",
+        "Flip": false
+      },
+      "CenterX": {
+        "n": "d18",
+        "e": "0 mm"
+      },
+      "CenterY": {
+        "n": "d19",
+        "e": "0 mm"
+      },
+      "Operation": "NewBody",
+      "TargetBodies": [],
+      "Id": "ff83b2e606f97b94",
+      "Name": "Block",
+      "Suppressed": false,
+      "ComponentId": "root"
+    }
+  ],
+  "Marker": -1,
+  "Components": [
+    {
+      "Id": "root",
+      "Name": "Root",
+      "Transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "Visible": true,
+      "Grounded": false,
+      "IsImported": false
+    }
+  ],
+  "Bodies": {},
+  "Render": {
+    "Style": "Realistic",
+    "Environment": "Photo Booth",
+    "Width": 1280,
+    "Height": 800,
+    "Exposure": 1,
+    "Clay": {
+      "Color": [
+        0.6938719,
+        0.64447975,
+        0.5583405,
+        1
+      ],
+      "KeepGlass": true
+    },
+    "Cartoon": {
+      "ShadeBands": 3,
+      "LineWidth": 2.5,
+      "Shadows": true,
+      "ShadowBrightness": 0.42,
+      "Highlights": true,
+      "Background": [
+        0.8962694,
+        0.87962234,
+        0.8387991,
+        1
+      ],
+      "LineColor": [
+        0.010960094,
+        0.010329823,
+        0.013702081,
+        1
+      ]
+    },
+    "Technical": {
+      "LineWidth": 2,
+      "Shading": 1,
+      "Background": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "LineColor": [
+        0.0060488326,
+        0.0060488326,
+        0.0060488326,
+        1
+      ]
+    },
+    "Blueprint": {
+      "LineWidth": 1.6,
+      "Grid": true,
+      "Paper": [
+        0.011612245,
+        0.07227186,
+        0.26225072,
+        1
+      ],
+      "LineColor": [
+        0.8879232,
+        0.9301109,
+        1,
+        1
+      ]
+    },
+    "Sketch": {
+      "LineWidth": 1.8,
+      "Hatching": 0.6,
+      "Shadows": true,
+      "ColoredPencil": false,
+      "Paper": [
+        0.9130987,
+        0.8713672,
+        0.77582234,
+        1
+      ],
+      "LineColor": [
+        0.027320892,
+        0.026241222,
+        0.033104762,
+        1
+      ]
+    },
+    "Samples": 128,
+    "MaxBounces": 8,
+    "ToneMapping": "Filmic",
+    "Denoise": true,
+    "Device": "Auto",
+    "TransparentBackground": false,
+    "EnvironmentRotation": 0,
+    "FloorReflectivity": -1,
+    "SceneLights": true,
+    "SceneLightScale": 1,
+    "FloorGap": 0,
+    "ApplySection": true,
+    "DepthOfField": false,
+    "Aperture": 2,
+    "CreaseAngle": 0.5235987755982988,
+    "TangentEdges": false,
+    "LightFollowsCamera": true
+  },
+  "Animation": {
+    "Kind": "Turntable",
+    "Frames": 120,
+    "Fps": 30,
+    "Turn": 6.283185307179586,
+    "Camera": "View",
+    "Elevation": 0.4363323129985824,
+    "StudioFollowsCamera": true,
+    "Source": "",
+    "Ease": true,
+    "Hold": 15,
+    "Return": false,
+    "Format": "Avi",
+    "Width": 1280,
+    "Height": 720,
+    "Samples": 64,
+    "Quality": 90,
+    "FullChroma": false
+  },
+  "Decals": [],
+  "Views": [],
+  "Section": {
+    "Enabled": false,
+    "Plane": "XZ",
+    "Origin": [
+      0,
+      0,
+      0
+    ],
+    "Normal": [
+      -0,
+      -1,
+      -0
+    ],
+    "Offset": 0,
+    "Flip": false,
+    "Caps": true
+  },
+  "Drawing": {
+    "Sheets": [],
+    "TitleBlock": {
+      "Company": "",
+      "Title": "",
+      "PartNumber": "",
+      "Description": "",
+      "Revision": "A",
+      "Material": "",
+      "Finish": "",
+      "DrawnBy": "",
+      "Date": "",
+      "CheckedBy": "",
+      "CheckedDate": "",
+      "Weight": ""
+    },
+    "Settings": {
+      "Projection": "Third",
+      "Units": "Millimeters",
+      "Precision": 1,
+      "TrailingZeros": true,
+      "TextHeight": 3,
+      "LabelHeight": 4,
+      "ArrowSize": 3,
+      "Tol1": 0.1,
+      "Tol2": 0.05,
+      "Tol3": 0.025,
+      "AngleTol": 0.5,
+      "Zones": true,
+      "NotesBlock": true
+    },
+    "NextId": 1
+  },
+  "Metadata": {},
+  "NextModelParam": 23,
+  "NameCounters": {
+    "Sketch": 1
+  },
+  "HiddenItems": [
+    "origin",
+    "ff83b2e606f4625a"
+  ],
+  "SheetMetalRules": [
+    {
+      "Name": "Fixture 2 mm",
+      "Material": "Aluminum - Brushed",
+      "Thickness": "2 mm",
+      "BendRadius": "2 mm",
+      "Method": "KFactor",
+      "KFactor": "0.4",
+      "Table": [],
+      "BendRelief": "Rectangular",
+      "ReliefWidth": "thickness",
+      "ReliefDepth": "thickness \u002B bend_radius",
+      "TearWidth": "0.25 mm",
+      "CornerRelief": "Round",
+      "CornerReliefSize": "2 * (thickness \u002B bend_radius)",
+      "Note": "R = 1T typical; K typical."
+    }
+  ],
+  "Root": {
+    "Id": "root",
+    "Name": "Root",
+    "Transform": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    "Visible": true,
+    "Grounded": false,
+    "IsImported": false
+  }
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TarazedCad.Kernel.Brep</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <ProjectReference Include="..\TarazedCad.Kernel\TarazedCad.Kernel.csproj" />
+    <!-- For the Delaunay triangulator the STEP reader already has (and, later, the STEP parser and writer). -->
+    <ProjectReference Include="..\TarazedCad.Step\TarazedCad.Step.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TarazedCad.Kernel.Brep.Tests" />
+  </ItemGroup>
+</Project>

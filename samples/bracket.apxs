@@ -1,0 +1,60 @@
+# TarazedCad sample: Bracket - sheet metal: a plate, two flanges, holes, and its flat pattern
+# Run:  TarazedCad --script samples/bracket.apxs            (add --gui to look at it)
+#
+# A shelf bracket folded from one piece of 2 mm sheet: a shelf, a back wall bent up (it is screwed to the wall) and a
+# lip bent down along the front (it stiffens the shelf). The holes are made with the ordinary tools after folding.
+# The Flat Pattern then lays the part flat: the blank to cut, the holes where they belong, and the two bend lines,
+# one up and one down. It is exported as DXF with the outline on layer OUTLINE and the bend lines on BEND_UP and
+# BEND_DOWN.
+#
+# The numbers, so you can check them by hand. A square bend of inside radius 2 in 2 mm sheet takes
+# (2 + 2) x tan 45 = 4 mm of each side it joins, and laid flat it is (pi/2) x (2 + 0.44 x 2) = 4.524 mm wide.
+#   shelf 50 deep: 4 mm goes to each bend, 42 stay flat
+#   back wall 40 high (measured to the outside corner): 36 flat
+#   front lip 12 high: 8 flat
+#   flat blank: 8 + 4.524 + 42 + 4.524 + 36 = 95.048 mm long, 80 mm wide
+
+# ---- driving parameters -------------------------------------------------
+param wall = 40 mm
+param lip = 12 mm
+param screw = 5.5 mm
+
+# ---- the rule: what every sheet metal feature of the part reads -----------------
+# Thickness, the inside radius of a bend, and the K-factor (where in the thickness the sheet keeps its length when it
+# is bent: 0.44 is usual for steel bent in a press brake). Change the thickness here and the whole part follows.
+ops.sheet.rule(name="Steel 2 mm", thickness="2 mm", bend_radius="2 mm", k_factor="0.44")
+
+# ---- the shelf: a Flange is the first plate, made from a closed sketch outline ----
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=80, y2=50)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.sheet_flange(rule="Steel 2 mm", name="Shelf")
+
+# ---- the back wall: an Edge Flange on the shelf's back edge, bent up -----------------
+# The edge is picked on the shelf's TOP face, so the wall turns up. Its height is measured to the outside corner, and
+# its outside face stays on the old edge ("Material Inside"): the part is still 50 deep.
+ops.select.edges(body="Body1", kind="X", near="40, 50, 2")
+ops.feature.sheet_edge_flange(height="wall", name="Back Wall")
+
+# ---- the front lip: the same tool on the front edge, turned to the other side -----
+ops.select.edges(body="Body1", kind="X", near="40, 0, 2")
+ops.feature.sheet_edge_flange(height="lip", flip=True, name="Front Lip")
+
+# ---- holes, with the ordinary tools: two screws through the back wall, two through the shelf ----
+ops.feature.cylinder(x="20 mm", y="44 mm", z="wall - 15 mm", axis="Y", diameter="screw", height="10 mm", operation="Cut", name="Wall Hole 1")
+ops.feature.cylinder(x="60 mm", y="44 mm", z="wall - 15 mm", axis="Y", diameter="screw", height="10 mm", operation="Cut", name="Wall Hole 2")
+ops.feature.cylinder(x="20 mm", y="25 mm", z="-1 mm", diameter="6 mm", height="4 mm", operation="Cut", name="Shelf Hole 1")
+ops.feature.cylinder(x="60 mm", y="25 mm", z="-1 mm", diameter="6 mm", height="4 mm", operation="Cut", name="Shelf Hole 2")
+
+ops.body.appearance(bodies=["Body1"], material="Steel - Stainless Brushed")
+
+# ---- the flat pattern: the blank, laid beside the folded part ------------------------
+ops.select.item(kind="Body", key="Body1")
+ops.feature.sheet_flat_pattern(name="Flat Pattern")
+ops.select.none()
+
+# ---- its size and bends in words, and the drawing for the cutter ---------------------------
+ops.sheet.flat_report()
+ops.export.flat_pattern(file_path="out/bracket/bracket_flat.dxf")
+ops.history.mark_version(comment="Bracket: shelf, back wall, front lip, four holes, flat pattern")

@@ -1,0 +1,56 @@
+# TarazedCad sample: Car in a wind tunnel - air round a small model car at road speed (the Flow workspace)
+# Run:  TarazedCad --script samples/flow_car.apxs            (add --gui to look at it)
+#
+# THE LESSON: what the air does round a body, and what it costs to push it through.
+#   1. a 1:10 model car (430 mm long) made of plain blocks: a body with a rounded nose, a cabin with a sloping
+#      windscreen, and two wheel pairs. Rounded fronts matter: the air follows a round and leaves a sharp edge
+#   2. Wind Tunnel holds the car still in air moving at 25 m/s (90 km/h) along +X. The tunnel is sized from the car,
+#      with room ahead, more behind and room beside
+#   3. the car is the same on both sides of its middle, so Mirror (across Y) works out one half: the same cells, finer
+#   4. read the panel under the view: drag in newtons and the drag coefficient (Cd) against the car's frontal area.
+#      At this size and speed the air is turbulent, which this grid cannot follow cell by cell; the notes say how
+#      rough the drag is because of it (tens of per cent). The picture is the thing: where the air speeds up over the
+#      roof, and the slow wake behind the car
+#   5. the picture: the section is the plane down the car's middle (the mirror), coloured by speed, cut to the car
+#      and its wake (Picture Size: Around the Design); the streamlines start ahead of the car on the worked-out half,
+#      the near side as it opens. The car is drawn solid: the air goes round it
+#   6. Run works it out in the background. The study is set to Quick, the smallest grid, so its stored
+#      result stays small and a Run is short; pick Coarse or Medium and Run for a closer answer (the notes say how
+#      close). This sample brings its result with it (samples/flow/), worked out
+#      by the same lines, so it opens showing the flow. Change the car or the speed and the study is marked
+#      "out of date": Run again
+#
+# The car points along -X (air comes at its nose from -X); its wheels stand on z = 0.
+
+# ---- the body: a block with its nose rounded ----------------------------------------------------------
+ops.feature.box(length="430 mm", width="180 mm", height="75 mm", z="30 mm", name="Body")
+ops.select.edges(body="Body1", kind="Y", near="-215, 0, 105")
+ops.select.edges(body="Body1", kind="Z", near="-215, -90, 70", extend=True)
+ops.select.edges(body="Body1", kind="Z", near="-215, 90, 70", extend=True)
+ops.feature.fillet(radius="35 mm", name="Nose")
+ops.select.edges(body="Body1", kind="Y", near="-215, 0, 30")
+ops.select.edges(body="Body1", kind="Z", near="215, -90, 70", extend=True)
+ops.select.edges(body="Body1", kind="Z", near="215, 90, 70", extend=True)
+ops.select.edges(body="Body1", kind="Y", near="215, 0, 105", extend=True)
+ops.feature.fillet(radius="12 mm", name="Body Edges")
+
+# ---- the cabin: set back, its windscreen sloped by a large round -----------------------------------
+ops.feature.box(length="230 mm", width="160 mm", height="65 mm", x="25 mm", z="105 mm", operation="NewBody", name="Cabin")
+ops.select.edges(body="Body2", kind="Y", near="-90, 0, 170")
+ops.feature.fillet(radius="45 mm", name="Windscreen")
+ops.select.edges(body="Body2", kind="Y", near="140, 0, 170")
+ops.select.edges(body="Body2", kind="Z", near="-90, -80, 140", extend=True)
+ops.select.edges(body="Body2", kind="Z", near="-90, 80, 140", extend=True)
+ops.select.edges(body="Body2", kind="Z", near="140, -80, 140", extend=True)
+ops.select.edges(body="Body2", kind="Z", near="140, 80, 140", extend=True)
+ops.feature.fillet(radius="15 mm", name="Cabin Edges")
+
+# ---- the wheels: one cylinder across the car for each pair, standing out 10 mm each side -----------
+ops.feature.cylinder(x="-135 mm", y="-100 mm", z="33 mm", axis="Y", diameter="66 mm", height="200 mm", operation="NewBody", name="Front Wheels")
+ops.feature.cylinder(x="135 mm", y="-100 mm", z="33 mm", axis="Y", diameter="66 mm", height="200 mm", operation="NewBody", name="Rear Wheels")
+
+# ---- the study: air at 25 m/s along +X, half the car worked out ------------------------------------
+ops.feature.flow_wind_tunnel(speed=25, direction="PlusX", mirror="Y", resolution="Quick", streamline_count=14, name="Car Tunnel")
+ops.flow.use_stored(study="Car Tunnel", file="flow/flow_car.flow")
+ops.wm.workspace(name="Flow")
+ops.wm.look(direction="-0.9, -1.3, 0.55", zoom=2.4)

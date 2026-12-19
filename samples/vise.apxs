@@ -1,0 +1,76 @@
+# TarazedCad sample: Vise - a machine vise with a sliding jaw (slider and revolute joints)
+# Run:  TarazedCad --script samples/vise.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/vise.apxs --exec "ops.assembly.drive_joint(joint='Jaw Slide', value='-30 mm')" --screenshot open.png
+# The parts are made in place, turned into components and jointed: the moving jaw SLIDES along the bed (a slider
+# joint with limits: closed on the workpiece at 0, fully open at -50 mm), the screw TURNS in its block (a revolute
+# joint), and the workpiece is held as built. Explode steps then take the vise apart; they are stored collapsed
+# (ops.assembly.explode(amount="100%") plays them).
+
+param L = 180 mm
+param W = 80 mm
+param bed = 16 mm
+param jaw_h = 40 mm
+param axis_h = 32 mm
+
+# ---- base: the bed, the fixed jaw at one end and the screw block at the other, one casting ----
+ops.feature.box(length="L", width="W", height="bed", name="Bed")
+ops.select.edges(body="Body1", kind="Z")
+ops.feature.fillet(radius="6 mm", name="Bed Corners")
+ops.feature.box(x="70 mm", z="bed", length="30 mm", width="W", height="jaw_h", operation="Join", name="Fixed Jaw")
+ops.feature.box(x="-80 mm", z="bed", length="20 mm", width="50 mm", height="26 mm", operation="Join", name="Screw Block")
+ops.feature.cylinder(x="-91 mm", z="axis_h", axis="X", diameter="13 mm", height="22 mm", operation="Cut", target_bodies=["Body1"], name="Screw Bore")
+ops.feature.cylinder(x="-62 mm", y="28 mm", z="-1 mm", diameter="9 mm", height="bed + 2 mm", operation="Cut", target_bodies=["Body1"], name="Bolt Hole A")
+ops.feature.cylinder(x="-62 mm", y="-28 mm", z="-1 mm", diameter="9 mm", height="bed + 2 mm", operation="Cut", target_bodies=["Body1"], name="Bolt Hole B")
+
+# ---- moving jaw: a block that rides on the bed ----------------------------------------
+ops.feature.box(x="10 mm", z="bed", length="30 mm", width="W", height="jaw_h", operation="NewBody", name="Moving Jaw")
+
+# ---- hardened jaw plates, one on each jaw --------------------------------------------------
+ops.feature.box(x="52.5 mm", z="bed + 14 mm", length="5 mm", width="W - 10 mm", height="24 mm", operation="NewBody", name="Fixed Plate")
+ops.feature.box(x="27.5 mm", z="bed + 14 mm", length="5 mm", width="W - 10 mm", height="24 mm", operation="NewBody", name="Moving Plate")
+
+# ---- screw: the threaded bar with a hub on its end, and the handle through the hub ----------
+ops.feature.cylinder(x="-110 mm", z="axis_h", axis="X", diameter="12 mm", height="105 mm", operation="NewBody", name="Screw")
+ops.feature.cylinder(x="-126 mm", z="axis_h", axis="X", diameter="22 mm", height="16 mm", operation="Join", name="Hub")
+ops.feature.cylinder(x="-118 mm", y="-45 mm", z="axis_h", axis="Y", diameter="7 mm", height="90 mm", operation="NewBody", name="Handle")
+ops.feature.cylinder(x="-118 mm", y="-51 mm", z="axis_h", axis="Y", diameter="12 mm", height="6 mm", operation="Join", name="Handle Knob A")
+ops.feature.cylinder(x="-118 mm", y="45 mm", z="axis_h", axis="Y", diameter="12 mm", height="6 mm", operation="Join", name="Handle Knob B")
+
+# ---- something to hold: a brass block between the plates ----------------------------------
+ops.feature.box(x="40 mm", z="bed + 18 mm", length="20 mm", width="36 mm", height="30 mm", operation="NewBody", name="Workpiece")
+
+# ---- appearances ------------------------------------------------------------------------------
+ops.select.bodies(feature="Bed")
+ops.select.bodies(feature="Moving Jaw", extend=True)
+ops.body.appearance(material="Paint - Satin Blue")
+ops.select.bodies(feature="Fixed Plate")
+ops.select.bodies(feature="Moving Plate", extend=True)
+ops.body.appearance(material="Steel - Black Oxide")
+ops.select.bodies(feature="Screw")
+ops.select.bodies(feature="Handle", extend=True)
+ops.body.appearance(material="Steel - Polished")
+ops.select.bodies(feature="Workpiece")
+ops.body.appearance(material="Brass - Polished")
+ops.select.none()
+
+# ---- components (bodies stay where they are) ---------------------------------------------
+ops.component.from_bodies(name="Base", bodies=["Bed", "Fixed Plate"])
+ops.component.from_bodies(name="Jaw", bodies=["Moving Jaw", "Moving Plate"])
+ops.component.from_bodies(name="Screw", bodies=["Screw", "Handle"])
+ops.component.from_bodies(name="Workpiece", bodies=["Workpiece"])
+
+# ---- joints -------------------------------------------------------------------------------
+ops.component.ground(component="Base")
+# The jaw slides along X on the bed: 0 is where it was built (closed on the workpiece), -50 mm is fully open.
+ops.assembly.joint(name="Jaw Slide", type="Slider", component1="Jaw", origin1="point 10 0 16", component2="Base", origin2="point 10 0 16", axis="X", min="-50 mm", max="0 mm")
+# The screw turns in its block about the same axis.
+ops.assembly.joint(name="Screw Turn", type="Revolute", component1="Screw", origin1="point -80 0 32", component2="Base", origin2="point -80 0 32", axis="X")
+ops.assembly.as_built_joint(name="Held", component1="Workpiece", component2="Base")
+# Try: ops.assembly.drive_joint(joint="Jaw Slide", value="-30 mm")   or   ops.assembly.drive_joint(joint="Screw Turn", value="90 deg")
+
+# ---- exploded view (stored collapsed) --------------------------------------------------------
+ops.assembly.explode_step(name="Workpiece out", components=["Workpiece"], direction="+Z", distance="70 mm")
+ops.assembly.explode_step(name="Screw out", components=["Screw"], direction="-X", distance="90 mm")
+ops.assembly.explode_step(name="Jaw off", components=["Jaw"], direction="+Z", distance="60 mm")
+ops.assembly.explode(amount="0%")
+ops.history.mark_version(comment="Vise built and jointed by script")

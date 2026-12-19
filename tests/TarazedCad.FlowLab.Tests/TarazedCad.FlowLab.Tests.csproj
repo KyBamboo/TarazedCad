@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The add-on carries the solver (FlowLab.Core's files are compiled into it), so the tests reach both through it. -->
+    <ProjectReference Include="..\..\addons\FlowLab\FlowLab\FlowLab.csproj" />
+    <ProjectReference Include="..\..\src\TarazedCad.Core\TarazedCad.Core.csproj" />
+    <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+  </ItemGroup>
+</Project>

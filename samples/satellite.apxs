@@ -1,0 +1,122 @@
+# TarazedCad sample: Satellite - a spacecraft with labels and an exploded view
+# Run:  TarazedCad --script samples/satellite.apxs --render satellite.png --env "Graphite Studio" --tone agx-contrast
+#       TarazedCad --script samples/satellite.apxs --exec "ops.assembly.explode(amount='100%')" --screenshot apart.png
+# A gold-foil bus carrying two solar wings (each on a yoke, three panels joined by hinge strips), a dish on a mast,
+# a radiator panel on one side, an antenna rod and four thrusters; the labels are decals. Every part touches what
+# carries it. The parts are components, and five explode steps pull them off the bus; the steps are stored
+# collapsed (the design opens assembled; ops.assembly.explode(amount="100%") plays them).
+
+param bus = 600 mm
+param H = 800 mm
+param arm = 140 mm
+param pw = 560 mm
+param gap = 20 mm
+
+# ---- bus ------------------------------------------------------------------
+ops.feature.box(length="bus", width="bus", height="H", name="Bus")
+ops.select.edges(body="Body1", kind="Z")
+ops.feature.fillet(radius="30 mm", name="Bus Corners")
+ops.feature.cylinder(x="220 mm", y="220 mm", z="H", diameter="12 mm", height="320 mm", operation="NewBody", name="Antenna")
+
+# ---- solar wing A (+Y): a yoke from the side of the bus, three panels in a row, a hinge strip in each gap ----
+ops.feature.cylinder(y="bus/2", z="H/2", axis="Y", diameter="30 mm", height="arm", operation="NewBody", name="Yoke A")
+ops.feature.box(y="bus/2 + arm + pw/2", z="H/2 - 9 mm", length="620 mm", width="pw", height="18 mm", operation="NewBody", name="Panel A1")
+ops.feature.box(y="bus/2 + arm + pw + gap/2", z="H/2 - 5 mm", length="600 mm", width="gap", height="10 mm", operation="NewBody", name="Hinge A1")
+ops.feature.box(y="bus/2 + arm + pw + gap + pw/2", z="H/2 - 9 mm", length="620 mm", width="pw", height="18 mm", operation="NewBody", name="Panel A2")
+ops.feature.box(y="bus/2 + arm + 2*pw + gap + gap/2", z="H/2 - 5 mm", length="600 mm", width="gap", height="10 mm", operation="NewBody", name="Hinge A2")
+ops.feature.box(y="bus/2 + arm + 2*pw + 2*gap + pw/2", z="H/2 - 9 mm", length="620 mm", width="pw", height="18 mm", operation="NewBody", name="Panel A3")
+
+# ---- solar wing B (-Y): the same on the other side -------------------------------
+ops.feature.cylinder(y="-(bus/2 + arm)", z="H/2", axis="Y", diameter="30 mm", height="arm", operation="NewBody", name="Yoke B")
+ops.feature.box(y="-(bus/2 + arm + pw/2)", z="H/2 - 9 mm", length="620 mm", width="pw", height="18 mm", operation="NewBody", name="Panel B1")
+ops.feature.box(y="-(bus/2 + arm + pw + gap/2)", z="H/2 - 5 mm", length="600 mm", width="gap", height="10 mm", operation="NewBody", name="Hinge B1")
+ops.feature.box(y="-(bus/2 + arm + pw + gap + pw/2)", z="H/2 - 9 mm", length="620 mm", width="pw", height="18 mm", operation="NewBody", name="Panel B2")
+ops.feature.box(y="-(bus/2 + arm + 2*pw + gap + gap/2)", z="H/2 - 5 mm", length="600 mm", width="gap", height="10 mm", operation="NewBody", name="Hinge B2")
+ops.feature.box(y="-(bus/2 + arm + 2*pw + 2*gap + pw/2)", z="H/2 - 9 mm", length="620 mm", width="pw", height="18 mm", operation="NewBody", name="Panel B3")
+
+# ---- dish: a mast on top of the bus, a thin bowl seated on it (two arcs about the Z axis, so both faces are parts
+#      of balls), a feed rod standing in the bowl and the horn on the rod ----
+ops.feature.cylinder(z="H", diameter="40 mm", height="103 mm", operation="NewBody", name="Dish Mast")
+ops.sketch.create(plane="XZ")
+ops.sketch.arc(x1=0, y1=900, xm=125, ym=920.03, x2=250, y2=987.75)
+ops.sketch.line(x1=250, y1=987.75, x2=243.75, y2=995.56)
+ops.sketch.arc(x1=243.75, y1=995.56, xm=125, ym=930.57, x2=0, y2=910)
+ops.sketch.line(x1=0, y1=910, x2=0, y2=900)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.revolve(axis="Z", extent="Full", operation="NewBody", name="Dish")
+ops.feature.cylinder(z="H + 108 mm", diameter="10 mm", height="232 mm", operation="NewBody", name="Feed Rod")
+ops.feature.cone(z="H + 300 mm", base_diameter="60 mm", top_diameter="20 mm", height="40 mm", operation="NewBody", name="Feed Horn")
+
+# ---- radiator panel flat on the -X side -----------------------------------------
+ops.feature.box(x="-(bus/2 + 8 mm)", z="120 mm", length="16 mm", width="480 mm", height="560 mm", operation="NewBody", name="Radiator")
+
+# ---- thrusters: four nozzles seated under the bus, throat up ----------------------
+ops.feature.cone(x="-180 mm", y="-180 mm", z="-70 mm", base_diameter="90 mm", top_diameter="36 mm", height="70 mm", operation="NewBody", name="Thruster 1")
+ops.feature.cone(x="180 mm", y="-180 mm", z="-70 mm", base_diameter="90 mm", top_diameter="36 mm", height="70 mm", operation="NewBody", name="Thruster 2")
+ops.feature.cone(x="-180 mm", y="180 mm", z="-70 mm", base_diameter="90 mm", top_diameter="36 mm", height="70 mm", operation="NewBody", name="Thruster 3")
+ops.feature.cone(x="180 mm", y="180 mm", z="-70 mm", base_diameter="90 mm", top_diameter="36 mm", height="70 mm", operation="NewBody", name="Thruster 4")
+
+# ---- appearances ---------------------------------------------------------
+ops.select.bodies(feature="Bus")
+ops.body.appearance(material="Gold")
+ops.select.bodies(feature="Panel A1")
+ops.select.bodies(feature="Panel A2", extend=True)
+ops.select.bodies(feature="Panel A3", extend=True)
+ops.select.bodies(feature="Panel B1", extend=True)
+ops.select.bodies(feature="Panel B2", extend=True)
+ops.select.bodies(feature="Panel B3", extend=True)
+ops.body.appearance(material="Paint - Satin Blue")
+ops.select.bodies(feature="Yoke A")
+ops.select.bodies(feature="Yoke B", extend=True)
+ops.select.bodies(feature="Hinge A1", extend=True)
+ops.select.bodies(feature="Hinge A2", extend=True)
+ops.select.bodies(feature="Hinge B1", extend=True)
+ops.select.bodies(feature="Hinge B2", extend=True)
+ops.select.bodies(feature="Dish Mast", extend=True)
+ops.select.bodies(feature="Feed Rod", extend=True)
+ops.select.bodies(feature="Antenna", extend=True)
+ops.body.appearance(material="Aluminum - Brushed")
+ops.select.bodies(feature="Dish")
+ops.select.bodies(feature="Radiator", extend=True)
+ops.body.appearance(material="Paint - Gloss White")
+ops.select.bodies(feature="Feed Horn")
+ops.select.bodies(feature="Thruster 1", extend=True)
+ops.select.bodies(feature="Thruster 2", extend=True)
+ops.select.bodies(feature="Thruster 3", extend=True)
+ops.select.bodies(feature="Thruster 4", extend=True)
+ops.body.appearance(material="Steel - Black Oxide")
+
+# ---- labels (decals: pure appearance, placed on a side of each body) -------------
+ops.select.bodies(feature="Bus")
+ops.body.decal(text="TARAZED SAT 1", side="Front", size="46 mm", offset_y="180 mm", color="#202020")
+ops.body.decal(text="SAMPLE SPACECRAFT  ·  NOT A REAL MISSION", side="Front", size="18 mm", offset_y="110 mm", color="#303030")
+ops.body.decal(text="LIFT POINT", side="Front", size="14 mm", offset_x="-200 mm", offset_y="-320 mm", color="#B00000")
+ops.select.bodies(feature="Panel A1")
+ops.body.decal(text="WING A  ·  PANEL 1", side="Top", size="26 mm", offset_y="-230 mm", color="#F2F2F2")
+ops.select.bodies(feature="Radiator")
+ops.body.decal(text="RADIATOR\nKEEP CLEAR", side="Left", size="34 mm", color="#C00000")
+ops.select.none()
+
+# ---- components (bodies stay where they are), each held on the bus as built ---------------
+ops.component.from_bodies(name="Bus", bodies=["Bus", "Antenna"])
+ops.component.from_bodies(name="Wing A", bodies=["Yoke A", "Panel A1", "Hinge A1", "Panel A2", "Hinge A2", "Panel A3"])
+ops.component.from_bodies(name="Wing B", bodies=["Yoke B", "Panel B1", "Hinge B1", "Panel B2", "Hinge B2", "Panel B3"])
+ops.component.from_bodies(name="Dish", bodies=["Dish Mast", "Dish", "Feed Rod", "Feed Horn"])
+ops.component.from_bodies(name="Radiator", bodies=["Radiator"])
+ops.component.from_bodies(name="Thrusters", bodies=["Thruster 1", "Thruster 2", "Thruster 3", "Thruster 4"])
+ops.component.ground(component="Bus")
+ops.assembly.as_built_joint(name="Wing A Root", component1="Wing A", component2="Bus")
+ops.assembly.as_built_joint(name="Wing B Root", component1="Wing B", component2="Bus")
+ops.assembly.as_built_joint(name="Dish Mount", component1="Dish", component2="Bus")
+ops.assembly.as_built_joint(name="Radiator Mount", component1="Radiator", component2="Bus")
+ops.assembly.as_built_joint(name="Thruster Mount", component1="Thrusters", component2="Bus")
+
+# ---- exploded view (stored collapsed: the design opens assembled) -----------------------------
+ops.assembly.explode_step(name="Wing A out", components=["Wing A"], direction="+Y", distance="260 mm")
+ops.assembly.explode_step(name="Wing B out", components=["Wing B"], direction="-Y", distance="260 mm")
+ops.assembly.explode_step(name="Dish up", components=["Dish"], direction="+Z", distance="260 mm")
+ops.assembly.explode_step(name="Radiator off", components=["Radiator"], direction="-X", distance="260 mm")
+ops.assembly.explode_step(name="Thrusters down", components=["Thrusters"], direction="-Z", distance="200 mm")
+ops.assembly.explode(amount="0%")
+ops.history.mark_version(comment="Satellite built by script")

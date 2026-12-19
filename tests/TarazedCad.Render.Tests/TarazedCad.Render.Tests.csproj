@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <ProjectReference Include="..\..\src\TarazedCad.Render\TarazedCad.Render.csproj" />
+    <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+  </ItemGroup>
+</Project>

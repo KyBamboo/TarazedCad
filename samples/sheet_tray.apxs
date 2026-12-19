@@ -1,0 +1,94 @@
+# TarazedCad sample: Tool tray - sheet metal: a contour flange, hems on the rims, a bend on a line, and a slot cut while unfolded
+# Run:  TarazedCad --script samples/sheet_tray.apxs            (add --gui to look at it)
+#
+# THE LESSON: five more sheet metal tools, each used once, on one part.
+#   1. CONTOUR FLANGE makes a sheet from its SIDE VIEW: an open chain of straight lines. Each line is a plate, each
+#      corner a bend of the rule's radius. Here the metal goes to the inside of the chain, so the lines drawn are the
+#      tray's OUTSIDE sizes. The longest line (the floor) is the plate the part lies on when it is laid flat
+#   2. the result is a sheet metal body like any other: the two end walls are an ordinary Edge Flange on it
+#   3. BEND folds a plate along one straight sketch line that runs right across it. No sheet is added or lost: the
+#      strip one bend allowance wide under the line becomes the bend, so the flat pattern does not change. A line
+#      that stops short of the edges, or that crosses another bend, is refused in words
+#   4. HEM folds an edge right back on itself: a safe, stiff rim. "Closed" leaves 0.1 mm between the return and the
+#      wall (a bend is a true arc and needs some radius). The wall is cut back by the fold, so the tray keeps its size
+#   5. UNFOLD lays the part flat in the timeline, so an ordinary sketch and Extrude can cut it flat; REFOLD folds it
+#      back with the cuts. A cut may cross a bend if its sides there are straight and square to the bend line: these
+#      drain slots have round ends, but the round ends lie on the floor and on the wall, and only their straight
+#      sides cross the bend. (A round hole ON a bend is refused at Refold, which says so and what to do.)
+# The flat pattern, Bend, Unfold and Refold need the exact kernel (they read exact faces).
+#
+# The tray stands on the table (the plane z = 0), its length along y, its tall back wall at x = 0.
+
+# ---- driving parameters ------------------------------------------------------------------------
+# (the side view below is drawn with plain numbers: 120 wide, the back wall 60 high, the front wall 28)
+param length = 220 mm
+param end_wall = 28 mm
+param rim = 6 mm
+# how far the top of the back wall leans back: a rest for long tools
+param lean = 45 deg
+
+# ---- the rule: 1 mm steel. A square bend of this rule takes 2 mm (radius + thickness) of each plate it joins -------
+ops.sheet.rule(name="Steel 1 mm", thickness="1 mm", bend_radius="1 mm", k_factor="0.44")
+
+# ==== 1. the side view, and the sheet it becomes ==================================================================
+# Drawn on XZ from the top of the back wall, down, along the floor and up the front wall. Going that way the inside
+# of the tray is to the left of the chain, which is where the thickness goes (Side 1).
+ops.sketch.create(plane="XZ")
+ops.sketch.line(x1=0, y1=60, x2=0, y2=0)
+ops.sketch.line(x1=0, y1=0, x2=120, y2=0)
+ops.sketch.line(x1=120, y1=0, x2=120, y2=28)
+ops.sketch.finish()
+ops.select.item(kind="Sketch", key="Sketch1")
+ops.feature.sheet_contour_flange(rule="Steel 1 mm", length="length", extent="Symmetric", name="Tray Section")
+ops.body.rename(body="Body1", name="Tray")
+
+# ==== 2. the end walls: an Edge Flange on the two ends of the floor ===============================================
+ops.select.edges(body="Tray", kind="X", near="60, 110, 1")
+ops.select.edges(body="Tray", kind="X", near="60, -110, 1", extend=True)
+ops.feature.sheet_edge_flange(height="end_wall", name="End Walls")
+
+# ==== 3. the tool rest: the top of the back wall bent back along a line ===========================================
+# The line is drawn on the back wall's outer face (the plane x = 0), 42 up, from past one end to past the other.
+# Down: away from the face the thickness was added to, that is, away from the inside of the tray.
+ops.sketch.create(plane="YZ")
+ops.sketch.line(x1=-115, y1=42, x2=115, y2=42)
+ops.sketch.finish()
+ops.select.item(kind="Sketch", key="Sketch2")
+ops.feature.sheet_bend(angle="lean", up=False, name="Tool Rest")
+
+# ==== 4. the rims: closed hems on the front wall and the two end walls ============================================
+# Each edge picked is on a wall's OUTER face, so the hem folds outward and the inside of the tray stays smooth.
+ops.select.edges(body="Tray", kind="Y", near="120, 0, 28")
+ops.select.edges(body="Tray", kind="X", near="60, 110, 28", extend=True)
+ops.select.edges(body="Tray", kind="X", near="60, -110, 28", extend=True)
+ops.feature.sheet_hem(type="Closed", length="rim", name="Rims")
+
+# ==== 5. three drain slots, cut while the tray lies flat ==========================================================
+# Unfold lays the tray flat on its floor: the floor stays where it is, the front wall lies beyond x = 118 (the bend
+# from 118 to 120.26, then the wall). Each slot runs from the floor (x = 108) across the bend and 10 up the wall.
+ops.select.none()
+ops.feature.sheet_unfold(name="Unfold")
+ops.sketch.create(plane="XY")
+ops.sketch.slot(x1=108, y1=-60, x2=130, y2=-60, width=6)
+ops.sketch.slot(x1=108, y1=0, x2=130, y2=0, width=6)
+ops.sketch.slot(x1=108, y1=60, x2=130, y2=60, width=6)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch3", index=0)
+ops.select.item(kind="Profile", key="Sketch3", index=1, extend=True)
+ops.select.item(kind="Profile", key="Sketch3", index=2, extend=True)
+ops.feature.extrude(extent="Symmetric", distance="3 mm", operation="Cut", name="Drain Slots")
+ops.select.none()
+ops.feature.sheet_refold(name="Refold")
+
+ops.body.appearance(bodies=["Tray"], material="Paint - Satin Blue")
+
+# ==== the flat pattern ============================================================================================
+# The blank to cut, laid beside the tray with its bend lines (up and down told apart), and written out as DXF
+# for the laser.
+ops.select.item(kind="Body", key="Tray")
+ops.feature.sheet_flat_pattern(name="Tray Flat Pattern")
+ops.select.none()
+ops.body.appearance(bodies=["Tray flat"], material="Paint - Satin Blue")
+ops.sheet.flat_report(feature="Tray Flat Pattern")
+ops.export.flat_pattern(feature="Tray Flat Pattern", file_path="out/sheet_tray/tray_flat.dxf")
+ops.history.mark_version(comment="Tool tray: a contour flange with end walls, a tool rest bent on a line, hemmed rims, drain slots cut flat")

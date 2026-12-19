@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <ProjectReference Include="..\..\src\TarazedCad.Kernel\TarazedCad.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\TarazedCad.Kernel.Brep\TarazedCad.Kernel.Brep.csproj" />
+    <!-- Our own STEP reader, to read back what the kernel exports. -->
+    <ProjectReference Include="..\..\src\TarazedCad.Step\TarazedCad.Step.csproj" />
+    <!-- Where the source carries one kernel only, the tests that would compare with a second are told it is not there. -->
+    <Compile Include="..\Shared\NoSecondKernel.cs" Link="Shared\NoSecondKernel.cs" />
+    <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+  </ItemGroup>
+</Project>

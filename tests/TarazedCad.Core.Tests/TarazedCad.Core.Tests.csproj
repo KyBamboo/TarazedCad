@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Data\**\*.glb" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data\**\*.dxf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data\**\*.kicad_pcb" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data\**\*.wrl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data\**\*.apx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data\polyhedron_figures.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TarazedCad.Core\TarazedCad.Core.csproj" />
+    <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+    <!-- Where the source carries one kernel only, the tests that would compare with a second are told it is not there. -->
+    <Compile Include="..\Shared\NoSecondKernel.cs" Link="Shared\NoSecondKernel.cs" />
+  </ItemGroup>
+</Project>

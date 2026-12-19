@@ -1,0 +1,1670 @@
+// GPU port of the CPU path tracer (PathIntegrator, Bsdf, Bvh, Lights, PunctualLights, SurfaceDetail, Sampling).
+// Every function mirrors its C# original line by line; see those files for the reasoning. Scene data comes in eight
+// storage buffers whose offsets are uniforms (GpuScene lays them out). The sampler is the same integer
+// Owen-scrambled Sobol + PCG32 sequence as the CPU, so both trace the same paths up to floating-point rounding.
+// Traversal differs from the CPU only in what it costs: it reads triangles and BVH nodes as whole vec4s, tests four
+// child boxes per vector operation, keeps the child ordering in registers and descends into the nearest child without
+// a stack round trip (the order of exactly tied hits aside, the hits are the CPU's).
+#version 430 core
+#extension GL_ARB_gpu_shader_fp64 : enable
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer GeoB { vec4 GV[]; };   // triangles (3 vec4: v0+flags, v1+material, v2), normals (3 vec4)
+layout(std430, binding = 1) readonly buffer AttrB { float A[]; };   // uv (6/tri), uv2 (6/tri), colours (12/tri)
+layout(std430, binding = 2) readonly buffer SceneFB { float S[]; }; // node bounds, materials, lights, tables
+layout(std430, binding = 3) readonly buffer SceneIB { int I[]; };   // node children, per-triangle ints, texture info
+layout(std430, binding = 4) readonly buffer TexelB { uint TX[]; };  // RGBA8 texels
+layout(std430, binding = 5) buffer FilmB { float FILM[]; };         // accumulation (CPU film layout)
+layout(std430, binding = 6) buffer CountB { uint RAYS[]; };            // rays traced, work items taken
+layout(std430, binding = 7) readonly buffer NodeB { vec4 NB[]; };   // BVH nodes (NODE_V vec4: SoA child bounds, child links)
+
+// ---- per dispatch: uItems work items (pixels) over tile rows uTileRowOffset + k * uTileRowStride (8 pixel rows each)
+uniform int uTileRowOffset, uTileRowStride, uTilesX, uItems;
+uniform int uSampleStart, uSampleCount;
+uniform uint uSeed;
+uniform int uWidth, uHeight;
+// ---- camera (CameraRig)
+uniform vec3 uCamPos, uCamFwd, uCamRight, uCamUp;
+uniform float uTanX, uTanY, uHalfW, uHalfH, uAperture, uFocus, uInvW, uInvH;
+uniform int uOrtho;
+// ---- scene layout
+uniform int uNrmOff, uTriMat, uTriInst;
+uniform int uUvOff, uUv2Off, uColOff;
+uniform int uMatF, uMatI;
+uniform int uRect, uNumRects;
+uniform int uEnv, uEnvFunc, uEnvCdf, uEnvMarg, uEnvNu, uEnvNv;
+uniform int uEnvIndex, uEmIndex, uPuncStart, uNumLights, uNumPunc, uPunc;
+uniform int uEmProb, uEmCdf, uEmTris, uNumEmTris;
+uniform vec3 uEmCentre;
+uniform float uEmRadius, uEmPower;
+uniform int uGgxT, uGgxA, uSrgbLut, uUnitLut;
+uniform int uTexI, uTexF;
+uniform int uDecalF, uDecalI, uInstDecal, uNumInst;
+uniform float uRayEps, uClamp, uAlphaFloor, uEnvWeight;
+uniform int uMaxDiffuse, uTransparentBg, uCatcher, uTransparentShadows, uUseShadowTr, uDenoise;
+uniform int uHasMaps, uHasColors, uHasDecals, uHasAlpha;
+uniform int uFilmAov, uFilmLum, uFilmCatch;
+
+const float PI = 3.14159265358979;
+const float INV_PI = 1.0 / 3.14159265358979;
+const float FAR = 1e30;
+const float FLT_MAX = 3.402823466e38;
+const int MAX_SPECULAR_EVENTS = 16;
+const float SELECTION_FLOOR = 0.1;
+const float FILTER_RADIUS = 1.0;
+const float ROBUST_SCALE = 1.0000004;
+const float DELTA_ALPHA = 1e-3;
+const float COAT_IOR = 1.5;
+const int GGX_N = 32;
+const float MIN_SOLID_ANGLE = 1e-4;
+const int FLAG_BACKDROP = 1, FLAG_INSTANCE = 2, FLAG_ALPHA = 4, FLAG_ONESIDED = 8;
+const int STACK_SIZE = 96;
+const int NODE_V = 14;
+const int MAT_F = 28, MAT_I = 8, RECT_F = 24, PUNC_F = 16, DECAL_F = 24, TEX_I = 8;
+
+// Sobol direction numbers of the second dimension (filled in by GpuDevice.ShaderSource):
+//@DIR1@
+
+bool finite1(float x) { return (floatBitsToUint(x) & 0x7f800000u) != 0x7f800000u; }
+bool finite3(vec3 v) { return finite1(v.x) && finite1(v.y) && finite1(v.z); }
+float copysign1(float mag, float sgn) { return uintBitsToFloat((floatBitsToUint(mag) & 0x7fffffffu) | (floatBitsToUint(sgn) & 0x80000000u)); }
+float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
+float luminance(vec3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; }
+vec3 F3(int o) { return vec3(S[o], S[o + 1], S[o + 2]); }
+vec3 A3(int o) { return vec3(A[o], A[o + 1], A[o + 2]); }
+
+// ================================================================================================ sampling (Sampling.cs)
+
+uint mix32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+uint combine32(uint seed, uint v) { return mix32(seed ^ (v * 0x9e3779b9u + 0x7f4a7c15u + (seed << 6) + (seed >> 2))); }
+
+uvec2 add64(uvec2 a, uvec2 b) { uint c; uint lo = uaddCarry(a.x, b.x, c); return uvec2(lo, a.y + b.y + c); }
+uvec2 mul64(uvec2 a, uvec2 b) { uint hi, lo; umulExtended(a.x, b.x, hi, lo); hi += a.x * b.y + a.y * b.x; return uvec2(lo, hi); }
+const uvec2 PCG_MULT = uvec2(0x4c957f2du, 0x5851f42du); // 6364136223846793005
+
+struct Sampler { uint pixelSeed; uint index; uvec2 state; uvec2 inc; };
+
+uint pcgNext(inout Sampler r)
+{
+    uvec2 old = r.state;
+    r.state = add64(mul64(old, PCG_MULT), r.inc);
+    uvec2 x = uvec2((old.x >> 18) | (old.y << 14), old.y >> 18) ^ old;
+    uint xs = (x.x >> 27) | (x.y << 5);
+    uint rot = old.y >> 27;
+    return rot == 0u ? xs : ((xs >> rot) | (xs << (32u - rot)));
+}
+
+Sampler makeSampler(uint pixelSeed, uint index)
+{
+    Sampler r;
+    r.pixelSeed = pixelSeed; r.index = index;
+    uint seq = pixelSeed ^ 0x5bd1e995u;
+    r.state = uvec2(0u);
+    r.inc = uvec2((seq << 1) | 1u, seq >> 31);
+    pcgNext(r);
+    r.state = add64(r.state, uvec2(index, pixelSeed));
+    pcgNext(r);
+    return r;
+}
+
+float get1D(inout Sampler r) { return float(pcgNext(r) >> 8) * (1.0 / 16777216.0); }
+
+uint laineKarras(uint x, uint seed)
+{
+    x ^= x * 0x3d20adeau;
+    x += seed;
+    x *= (seed >> 16) | 1u;
+    x ^= x * 0x05526c56u;
+    x ^= x * 0x53a22864u;
+    return x;
+}
+uint owenScramble(uint x, uint seed) { return bitfieldReverse(laineKarras(bitfieldReverse(x), seed)); }
+
+vec2 sobol2(uint index, uint seed)
+{
+    uint i = owenScramble(index, seed);
+    uint x = bitfieldReverse(laineKarras(i, mix32(seed ^ 0xa511e9b3u)));
+    uint y = 0u;
+    for (uint j = i; j != 0u; j &= j - 1u) y ^= DIR1[findLSB(j)];
+    y = owenScramble(y, mix32(seed ^ 0x63d83595u));
+    return vec2(float(x >> 8) * (1.0 / 16777216.0), float(y >> 8) * (1.0 / 16777216.0));
+}
+
+vec2 get2D(inout Sampler r, int pair)
+{
+    if (pair < 8) return sobol2(r.index, combine32(r.pixelSeed, uint(pair)));
+    float a = get1D(r);
+    float b = get1D(r);
+    return vec2(a, b);
+}
+
+vec2 concentricDisk(vec2 u)
+{
+    float ox = 2.0 * u.x - 1.0, oy = 2.0 * u.y - 1.0;
+    if (ox == 0.0 && oy == 0.0) return vec2(0.0);
+    float r, theta;
+    if (abs(ox) > abs(oy)) { r = ox; theta = PI / 4.0 * (oy / ox); }
+    else { r = oy; theta = PI / 2.0 - PI / 4.0 * (ox / oy); }
+    return vec2(r * cos(theta), r * sin(theta));
+}
+
+vec3 cosineHemisphere(vec2 u)
+{
+    vec2 d = concentricDisk(u);
+    float z = sqrt(max(0.0, 1.0 - d.x * d.x - d.y * d.y));
+    return vec3(d.x, d.y, z);
+}
+
+float tent(float u) { return u < 0.5 ? sqrt(2.0 * u) - 1.0 : 1.0 - sqrt(2.0 - 2.0 * u); }
+
+float powerHeuristic(float a, float b)
+{
+    if ((floatBitsToUint(a) & 0x7fffffffu) == 0x7f800000u) return 1.0;   // isinf, immune to fast-math folding
+    a *= a; b *= b;
+    return a + b > 0.0 ? a / (a + b) : 0.0;
+}
+
+void basis(vec3 n, out vec3 t, out vec3 b)
+{
+    float sgn = copysign1(1.0, n.z);
+    float a = -1.0 / (sgn + n.z);
+    float bb = n.x * n.y * a;
+    t = vec3(1.0 + sgn * n.x * n.x * a, sgn * bb, -sgn * n.x);
+    b = vec3(bb, sgn + n.y * n.y * a, -n.y);
+}
+
+// ================================================================================================ textures (ImageTexture)
+
+int imod(int i, int n) { return i >= 0 ? i % n : n - 1 - ((-i - 1) % n); }
+
+int wrapIndex(int i, int n, int mode)
+{
+    if (mode == 1) return i < 0 ? 0 : i >= n ? n - 1 : i;
+    if (mode == 2) { int p = 2 * n; i = imod(i, p); return i < n ? i : p - 1 - i; }
+    return imod(i, n);
+}
+
+vec4 texel(int off, int w, int x, int y, bool srgb)
+{
+    uint px = TX[off + y * w + x];
+    int lut = srgb ? uSrgbLut : uUnitLut;
+    return vec4(S[lut + int(px & 255u)], S[lut + int((px >> 8) & 255u)], S[lut + int((px >> 16) & 255u)], S[uUnitLut + int(px >> 24)]);
+}
+
+vec4 sampleTex(int t, float u, float v)
+{
+    if (!finite1(u) || !finite1(v)) return vec4(0.0);
+    int ib = uTexI + t * TEX_I;
+    int off = I[ib], w = I[ib + 1], h = I[ib + 2];
+    bool srgb = I[ib + 3] != 0;
+    int wu = I[ib + 4], wv = I[ib + 5];
+    if (I[ib + 7] != 0)
+    {
+        int fb = uTexF + t * 6;
+        float tu = u * S[fb] + v * S[fb + 2] + S[fb + 4];
+        float tv = u * S[fb + 1] + v * S[fb + 3] + S[fb + 5];
+        u = tu; v = tv;
+    }
+    if (wu == 0) u -= floor(u);
+    if (wv == 0) v -= floor(v);
+    float x = clamp(u, -4.0, 5.0) * float(w) - 0.5, y = clamp(v, -4.0, 5.0) * float(h) - 0.5;
+    int x0 = int(floor(x)), y0 = int(floor(y));
+    float fx = x - float(x0), fy = y - float(y0);
+    int xa = wrapIndex(x0, w, wu), xb = wrapIndex(x0 + 1, w, wu);
+    int ya = wrapIndex(y0, h, wv), yb = wrapIndex(y0 + 1, h, wv);
+    vec4 c00 = texel(off, w, xa, ya, srgb), c10 = texel(off, w, xb, ya, srgb), c01 = texel(off, w, xa, yb, srgb), c11 = texel(off, w, xb, yb, srgb);
+    return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+}
+
+int texUvSet(int t) { return I[uTexI + t * TEX_I + 6]; }
+
+// ================================================================================================ materials (MaterialData)
+
+struct Mat
+{
+    vec3 base; float metallic; float roughness; float alpha; float transmission; float ior; float clearCoat; float ccAlpha;
+    vec3 emission; bool emissive; vec3 tint; vec3 shadowTr; bool isBackdrop; float occlusion;
+};
+
+Mat loadMat(int m)
+{
+    int o = uMatF + m * MAT_F;
+    Mat r;
+    r.base = F3(o); r.metallic = S[o + 3]; r.roughness = S[o + 4]; r.alpha = S[o + 5]; r.transmission = S[o + 6]; r.ior = S[o + 7];
+    r.clearCoat = S[o + 8]; r.ccAlpha = S[o + 9]; r.emission = F3(o + 10); r.emissive = S[o + 13] != 0.0; r.tint = F3(o + 14);
+    r.shadowTr = F3(o + 17); r.isBackdrop = S[o + 20] != 0.0; r.occlusion = S[o + 21];
+    return r;
+}
+
+bool isTransmissive(Mat m) { return m.transmission > 0.0 && m.metallic < 1.0; }
+
+vec3 aovAlbedo(Mat m)
+{
+    vec3 dielectric = mix(m.base, m.tint, m.transmission);
+    return mix(dielectric, m.base, m.metallic);
+}
+
+// ================================================================================================ BSDF (Bsdf.cs)
+
+float ggxE(float mu, float alpha)
+{
+    float x = clamp(mu, 0.0, 1.0) * float(GGX_N - 1), y = clamp(alpha, 0.0, 1.0) * float(GGX_N - 1);
+    int x0 = min(int(x), GGX_N - 2), y0 = min(int(y), GGX_N - 2);
+    float fx = x - float(x0), fy = y - float(y0);
+    int i = uGgxT + y0 * GGX_N + x0;
+    float a = S[i] + (S[i + 1] - S[i]) * fx;
+    float b = S[i + GGX_N] + (S[i + GGX_N + 1] - S[i + GGX_N]) * fx;
+    return a + (b - a) * fy;
+}
+
+float ggxAvg(float alpha)
+{
+    float y = clamp(alpha, 0.0, 1.0) * float(GGX_N - 1);
+    int y0 = min(int(y), GGX_N - 2);
+    float fy = y - float(y0);
+    return S[uGgxA + y0] + (S[uGgxA + y0 + 1] - S[uGgxA + y0]) * fy;
+}
+
+float fresnelDielectric(float cosI, float eta)
+{
+    cosI = clamp(cosI, -1.0, 1.0);
+    if (cosI < 0.0) { eta = 1.0 / eta; cosI = -cosI; }
+    if (abs(eta - 1.0) < 1e-6) return 0.0;
+    float sin2T = (1.0 - cosI * cosI) / (eta * eta);
+    if (sin2T >= 1.0) return 1.0;
+    float cosT = sqrt(1.0 - sin2T);
+    float rPar = (eta * cosI - cosT) / (eta * cosI + cosT);
+    float rPerp = (cosI - eta * cosT) / (cosI + eta * cosT);
+    return 0.5 * (rPar * rPar + rPerp * rPerp);
+}
+
+vec3 schlickMetal(vec3 f0, float c)
+{
+    float m = clamp(1.0 - c, 0.0, 1.0);
+    float m2 = m * m;
+    return f0 + (vec3(1.0) - f0) * (m2 * m2 * m);
+}
+
+float ggxD(vec3 h, float a2)
+{
+    float c2 = h.z * h.z;
+    float d = c2 * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
+float smithLambda(vec3 w, float a2)
+{
+    float c2 = w.z * w.z;
+    if (c2 >= 1.0) return 0.0;
+    if (c2 <= 1e-12) return 1e6;
+    float t2 = (1.0 - c2) / c2;
+    return 0.5 * (-1.0 + sqrt(1.0 + a2 * t2));
+}
+
+vec3 sampleVndf(vec3 wo, float alpha, vec2 u)
+{
+    vec3 vh = normalize(vec3(alpha * wo.x, alpha * wo.y, wo.z));
+    float lensq = vh.x * vh.x + vh.y * vh.y;
+    vec3 t1v = lensq > 1e-12 ? vec3(-vh.y, vh.x, 0.0) / sqrt(lensq) : vec3(1.0, 0.0, 0.0);
+    vec3 t2v = cross(vh, t1v);
+    float r = sqrt(u.x), phi = 2.0 * PI * u.y;
+    float t1 = r * cos(phi), t2 = r * sin(phi);
+    float s = 0.5 * (1.0 + vh.z);
+    t2 = (1.0 - s) * sqrt(max(0.0, 1.0 - t1 * t1)) + s * t2;
+    vec3 nh = t1 * t1v + t2 * t2v + sqrt(max(0.0, 1.0 - t1 * t1 - t2 * t2)) * vh;
+    return normalize(vec3(alpha * nh.x, alpha * nh.y, max(1e-6, nh.z)));
+}
+
+vec3 reflectH(vec3 wo, vec3 h) { return 2.0 * dot(wo, h) * h - wo; }
+
+bool refractH(vec3 wo, vec3 n, float eta, out vec3 wt)
+{
+    float cosI = dot(n, wo);
+    float sin2T = max(0.0, 1.0 - cosI * cosI) / (eta * eta);
+    if (sin2T >= 1.0) { wt = vec3(0.0); return false; }
+    float cosT = sqrt(1.0 - sin2T);
+    wt = -wo / eta + (cosI / eta - cosT) * n;
+    return true;
+}
+
+float ggxReflection(vec3 wo, vec3 wi, vec3 h, float alpha, out float pdf)
+{
+    float a2 = alpha * alpha;
+    float d = ggxD(h, a2);
+    float lo = smithLambda(wo, a2), li = smithLambda(wi, a2);
+    pdf = d / (4.0 * wo.z * (1.0 + lo));
+    return d / ((1.0 + lo + li) * 4.0 * wo.z * wi.z);
+}
+
+struct Bsdf
+{
+    vec3 base; vec3 tint;
+    float metallic; float alpha; float ccAlpha; float cc; float eta; float atten; float transmission; float diffuseScale;
+    float pCc; float pMetal; float pSpec; float pTrans; float pDiff;
+    bool allDelta;
+};
+
+Bsdf makeBsdf(Mat m, vec3 wo, bool entering, float alphaFloor)
+{
+    Bsdf b;
+    bool transmissive = isTransmissive(m);
+    if (transmissive) alphaFloor = 0.0;
+    b.base = m.base; b.tint = m.tint;
+    b.metallic = m.metallic;
+    b.alpha = max(m.alpha, alphaFloor);
+    b.ccAlpha = max(m.ccAlpha, alphaFloor);
+    b.cc = m.clearCoat;
+    b.transmission = transmissive ? m.transmission : 0.0;
+    b.eta = transmissive ? (entering ? m.ior : 1.0 / m.ior) : m.ior;
+    float cosO = max(wo.z, 1e-6);
+    float fcc = b.cc > 0.0 ? fresnelDielectric(cosO, COAT_IOR) : 0.0;
+    b.atten = 1.0 - b.cc * fcc;
+    float dielectric = b.atten * (1.0 - b.metallic);
+    float e = ggxE(cosO, b.alpha);
+    float specAlbedo = transmissive ? fresnelDielectric(cosO, b.eta) : e;
+    float diffuseWeight = dielectric * (1.0 - b.transmission);
+    b.diffuseScale = transmissive && b.transmission >= 1.0 ? 0.0
+        : diffuseWeight * (1.0 - e) / (PI * (1.0 - ggxAvg(b.alpha)));
+    b.pCc = b.cc * fcc;
+    b.pMetal = b.metallic > 0.0 ? b.atten * b.metallic * luminance(schlickMetal(b.base, cosO)) : 0.0;
+    b.pSpec = dielectric * specAlbedo;
+    float transShare = b.alpha >= DELTA_ALPHA ? max(1.0 - specAlbedo, min(0.5, 3.0 * b.alpha)) : 1.0 - specAlbedo;
+    b.pTrans = transmissive ? dielectric * b.transmission * transShare * max(luminance(b.tint), 0.05) : 0.0;
+    b.pDiff = diffuseWeight * (1.0 - e) * luminance(b.base);
+    float sum = b.pCc + b.pMetal + b.pSpec + b.pTrans + b.pDiff;
+    if (sum > 0.0)
+    {
+        float inv = 1.0 / sum;
+        b.pCc *= inv; b.pMetal *= inv; b.pSpec *= inv; b.pTrans *= inv; b.pDiff *= inv;
+    }
+    bool baseDelta = b.alpha < DELTA_ALPHA;
+    bool ccDelta = b.ccAlpha < DELTA_ALPHA;
+    b.allDelta = b.pDiff == 0.0 && (b.pCc == 0.0 || ccDelta) && ((b.pMetal == 0.0 && b.pSpec == 0.0 && b.pTrans == 0.0) || baseDelta);
+    return b;
+}
+
+vec3 bsdfEval(Bsdf b, vec3 wo, vec3 wi, out float pdf)
+{
+    pdf = 0.0;
+    vec3 f = vec3(0.0);
+    if (wo.z <= 0.0) return f;
+    if (wi.z > 0.0)
+    {
+        vec3 hv = wo + wi;
+        float hl = length(hv);
+        if (hl < 1e-8) return f;
+        vec3 h = hv / hl;
+        float oh = dot(wo, h);
+        if (b.pCc > 0.0 && b.ccAlpha >= DELTA_ALPHA)
+        {
+            float p;
+            float v = ggxReflection(wo, wi, h, b.ccAlpha, p);
+            f += vec3(v * b.cc * fresnelDielectric(oh, COAT_IOR));
+            pdf += b.pCc * p;
+        }
+        if (b.alpha >= DELTA_ALPHA && (b.pMetal > 0.0 || b.pSpec > 0.0))
+        {
+            float p;
+            float v = ggxReflection(wo, wi, h, b.alpha, p);
+            if (b.pMetal > 0.0) { f += schlickMetal(b.base, oh) * (v * b.metallic * b.atten); pdf += b.pMetal * p; }
+            if (b.pSpec > 0.0)
+            {
+                f += vec3(v * fresnelDielectric(oh, b.eta) * (1.0 - b.metallic) * b.atten);
+                pdf += b.pSpec * p;
+            }
+        }
+        if (b.pDiff > 0.0)
+        {
+            f += b.base * (b.diffuseScale * (1.0 - ggxE(wi.z, b.alpha)));
+            pdf += b.pDiff * wi.z * INV_PI;
+        }
+    }
+    else if (wi.z < 0.0 && b.pTrans > 0.0 && b.alpha >= DELTA_ALPHA)
+    {
+        float eta = b.eta;
+        vec3 hv = wo + wi * eta;
+        float hl = length(hv);
+        if (hl < 1e-8) return f;
+        vec3 h = hv / hl;
+        if (h.z < 0.0) h = -h;
+        float oh = dot(wo, h), ih = dot(wi, h);
+        if (oh <= 0.0 || ih >= 0.0) return f;
+        float a2 = b.alpha * b.alpha;
+        float d = ggxD(h, a2);
+        float lo = smithLambda(wo, a2), li = smithLambda(wi, a2);
+        float fr = fresnelDielectric(oh, eta);
+        float denomSqrt = ih + oh / eta;
+        float denom = denomSqrt * denomSqrt;
+        float ft = d * (1.0 - fr) / (1.0 + lo + li) * abs(ih * oh / (denom * wi.z * wo.z)) / (eta * eta);
+        f += b.tint * (ft * (1.0 - b.metallic) * b.transmission * b.atten);
+        float pdfH = d * oh / (wo.z * (1.0 + lo));
+        pdf += b.pTrans * pdfH * abs(ih) / denom;
+    }
+    return f;
+}
+
+struct BsdfSample { vec3 wi; vec3 weight; float pdf; bool isDelta; bool isTransmission; };
+
+bool bsdfSample(Bsdf b, vec3 wo, vec2 u, float uLobe, out BsdfSample s)
+{
+    s.wi = vec3(0.0); s.weight = vec3(0.0); s.pdf = 0.0; s.isDelta = false; s.isTransmission = false;
+    if (wo.z <= 0.0) return false;
+    float c0 = b.pCc, c1 = c0 + b.pMetal, c2 = c1 + b.pSpec, c3 = c2 + b.pTrans;
+    float total = c3 + b.pDiff;
+    if (total <= 0.0) return false;
+    uLobe *= total;
+
+    if (uLobe < c0)
+    {
+        if (b.ccAlpha < DELTA_ALPHA)
+        {
+            s.wi = vec3(-wo.x, -wo.y, wo.z);
+            s.weight = vec3(b.cc * fresnelDielectric(wo.z, COAT_IOR) / b.pCc);
+            s.isDelta = true;
+            return true;
+        }
+        s.wi = reflectH(wo, sampleVndf(wo, b.ccAlpha, u));
+        if (s.wi.z <= 0.0) return false;
+    }
+    else if (uLobe < c2)
+    {
+        if (b.alpha < DELTA_ALPHA)
+        {
+            s.wi = vec3(-wo.x, -wo.y, wo.z);
+            s.weight = uLobe < c1
+                ? schlickMetal(b.base, wo.z) * (b.metallic * b.atten / b.pMetal)
+                : vec3(fresnelDielectric(wo.z, b.eta) * (1.0 - b.metallic) * b.atten / b.pSpec);
+            s.isDelta = true;
+            return true;
+        }
+        s.wi = reflectH(wo, sampleVndf(wo, b.alpha, u));
+        if (s.wi.z <= 0.0) return false;
+    }
+    else if (uLobe < c3)
+    {
+        if (b.alpha < DELTA_ALPHA)
+        {
+            vec3 wt;
+            if (!refractH(wo, vec3(0.0, 0.0, 1.0), b.eta, wt)) return false;
+            float fr = fresnelDielectric(wo.z, b.eta);
+            s.wi = wt;
+            s.weight = b.tint * ((1.0 - fr) * (1.0 - b.metallic) * b.transmission * b.atten / (b.eta * b.eta) / b.pTrans);
+            s.isDelta = true;
+            s.isTransmission = true;
+            return true;
+        }
+        vec3 h = sampleVndf(wo, b.alpha, u);
+        vec3 wi;
+        if (!refractH(wo, h, b.eta, wi) || wi.z >= 0.0) return false;
+        s.wi = wi;
+        s.isTransmission = true;
+    }
+    else
+    {
+        s.wi = cosineHemisphere(u);
+        if (s.wi.z <= 0.0) return false;
+    }
+
+    float pdf;
+    vec3 f = bsdfEval(b, wo, s.wi, pdf);
+    if (!(pdf > 0.0)) return false;
+    s.pdf = pdf;
+    s.weight = f * (abs(s.wi.z) / pdf);
+    return finite3(s.weight);
+}
+
+// ================================================================================================ surface detail (SurfaceDetail.cs)
+
+int triMaterial(int prim) { return I[uTriMat + prim]; }
+
+float coverage(int prim, float b1, float b2)
+{
+    int mat = triMaterial(prim);
+    int fo = uMatF + mat * MAT_F;
+    int mode = int(S[fo + 24]);
+    if (mode == 0) return 1.0;
+    float b0 = 1.0 - b1 - b2;
+    float a = S[fo + 26];
+    int tex = I[uMatI + mat * MAT_I + 5];
+    if (tex >= 0)
+    {
+        int uo = texUvSet(tex) == 1 && uUv2Off >= 0 ? uUv2Off : uUvOff;
+        if (uo >= 0)
+        {
+            int i = uo + prim * 6;
+            float u = A[i] * b0 + A[i + 2] * b1 + A[i + 4] * b2, v = A[i + 1] * b0 + A[i + 3] * b1 + A[i + 5] * b2;
+            a *= sampleTex(tex, u, v).w;
+        }
+    }
+    if (uColOff >= 0)
+    {
+        int c = uColOff + prim * 12;
+        a *= A[c + 3] * b0 + A[c + 7] * b1 + A[c + 11] * b2;
+    }
+    return mode == 1 ? (a >= S[fo + 25] ? 1.0 : 0.0) : clamp(a, 0.0, 1.0);
+}
+
+struct TriUv { vec2 t0; vec2 t1; vec2 t2; vec2 at; };
+
+TriUv triUv(int off, int prim, float b0, float b1, float b2)
+{
+    int i = off + prim * 6;
+    TriUv r;
+    r.t0 = vec2(A[i], A[i + 1]); r.t1 = vec2(A[i + 2], A[i + 3]); r.t2 = vec2(A[i + 4], A[i + 5]);
+    r.at = r.t0 * b0 + r.t1 * b1 + r.t2 * b2;
+    return r;
+}
+
+void applyMaps(int matIndex, int prim, float b0, float b1, float b2, vec3 v0, vec3 v1, vec3 v2, inout Mat m, inout vec3 nsRaw)
+{
+    int mi = uMatI + matIndex * MAT_I;
+    int fo = uMatF + matIndex * MAT_F;
+    // The maps multiply the untextured factors (the material as prepared, before any detail).
+    vec3 baseFactor = F3(fo), emissionFactor = F3(fo + 10);
+    float roughFactor = S[fo + 4], metalFactor = S[fo + 3];
+    TriUv set0 = triUv(uUvOff, prim, b0, b1, b2);
+    TriUv set1 = uUv2Off >= 0 ? triUv(uUv2Off, prim, b0, b1, b2) : set0;
+    int bc = I[mi];
+    if (bc >= 0)
+    {
+        vec2 t = texUvSet(bc) == 1 ? set1.at : set0.at;
+        vec4 c = sampleTex(bc, t.x, t.y);
+        m.base = min(baseFactor * c.xyz, vec3(1.0));
+        m.tint = sqrt(m.base);
+    }
+    int mr = I[mi + 1];
+    if (mr >= 0)
+    {
+        vec2 t = texUvSet(mr) == 1 ? set1.at : set0.at;
+        vec4 c = sampleTex(mr, t.x, t.y);
+        m.roughness = clamp(roughFactor * c.y, 0.0, 1.0);
+        m.alpha = m.roughness * m.roughness;
+        m.metallic = clamp(metalFactor * c.z, 0.0, 1.0);
+    }
+    int em = I[mi + 3];
+    if (em >= 0 && m.emissive)
+    {
+        vec2 t = texUvSet(em) == 1 ? set1.at : set0.at;
+        vec4 c = sampleTex(em, t.x, t.y);
+        m.emission = emissionFactor * c.xyz;
+    }
+    int occ = I[mi + 4];
+    if (occ >= 0)
+    {
+        vec2 t = texUvSet(occ) == 1 ? set1.at : set0.at;
+        float r = sampleTex(occ, t.x, t.y).x;
+        float ao = 1.0 + S[fo + 23] * (r - 1.0);
+        m.occlusion = finite1(ao) ? clamp(ao, 0.0, 1.0) : 1.0;
+    }
+    int nm = I[mi + 2];
+    if (nm >= 0 && dot(nsRaw, nsRaw) > 1e-12)
+    {
+        TriUv uvs = texUvSet(nm) == 1 ? set1 : set0;
+        vec3 e1 = v1 - v0, e2 = v2 - v0;
+        vec2 d1 = uvs.t1 - uvs.t0, d2 = uvs.t2 - uvs.t0;
+        float det = d1.x * d2.y - d2.x * d1.y;
+        if (abs(det) < 1e-20) return;
+        float r = 1.0 / det;
+        vec3 dpdu = (e1 * d2.y - e2 * d1.y) * r;
+        vec3 dpdv = (e2 * d1.x - e1 * d2.x) * r;
+        vec3 n = normalize(nsRaw);
+        vec3 tng = dpdu - n * dot(n, dpdu);
+        if (dot(tng, tng) < 1e-20) return;
+        tng = normalize(tng);
+        vec3 bit = cross(n, tng);
+        if (dot(bit, -dpdv) < 0.0) bit = -bit;
+        vec4 c = sampleTex(nm, uvs.at.x, uvs.at.y);
+        float ns = S[fo + 22];
+        vec3 tn = vec3((c.x * 2.0 - 1.0) * ns, (c.y * 2.0 - 1.0) * ns, max(c.z * 2.0 - 1.0, 1e-3));
+        vec3 pn = tng * tn.x + bit * tn.y + n * tn.z;
+        if (dot(pn, pn) > 1e-12) nsRaw = normalize(pn);
+    }
+}
+
+void applyDecal(int k, vec3 p, vec3 facing, inout Mat m)
+{
+    int o = uDecalF + k * DECAL_F;
+    vec3 dn = F3(o + 9);
+    if (dot(facing, dn) < 0.2) return;
+    vec3 q = p - F3(o);
+    float h = dot(q, dn);
+    if (h < -S[o + 12] || h > S[o + 13]) return;
+    float u = 0.5 + 0.5 * dot(q, F3(o + 3));
+    float v = 0.5 - 0.5 * dot(q, F3(o + 6));
+    if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) return;
+    vec4 c = sampleTex(I[uDecalI + k], u, v);
+    float a = c.w * S[o + 17];
+    if (a <= 1e-3) return;
+    vec3 col = min(c.xyz * F3(o + 14), vec3(1.0));
+    m.base = mix(m.base, col, a);
+    m.tint = sqrt(m.base);
+    m.metallic += (S[o + 19] - m.metallic) * a;
+    m.roughness += (S[o + 18] - m.roughness) * a;
+    m.alpha = m.roughness * m.roughness;
+    m.clearCoat += (S[o + 20] - m.clearCoat) * a;
+    m.transmission *= 1.0 - a;
+    if (m.emissive) m.emission *= 1.0 - a;
+}
+
+void applyDetail(int prim, int matIndex, float b0, float b1, float b2, vec3 p, vec3 v0, vec3 v1, vec3 v2, vec3 ngOut, inout Mat m, inout vec3 nsRaw)
+{
+    if (uHasMaps != 0 && I[uMatI + matIndex * MAT_I + 6] != 0) applyMaps(matIndex, prim, b0, b1, b2, v0, v1, v2, m, nsRaw);
+    if (uColOff >= 0)
+    {
+        int c = uColOff + prim * 12;
+        vec3 vc = A3(c) * b0 + A3(c + 4) * b1 + A3(c + 8) * b2;
+        m.base = min(m.base * max(vc, vec3(0.0)), vec3(1.0));
+        m.tint = sqrt(m.base);
+    }
+    if (uHasDecals != 0)
+    {
+        int inst = I[uTriInst + prim];
+        if (inst >= 0 && inst < uNumInst)
+        {
+            int start = I[uInstDecal + 2 * inst], count = I[uInstDecal + 2 * inst + 1];
+            if (count > 0)
+            {
+                vec3 facing = dot(nsRaw, nsRaw) > 1e-12 ? normalize(nsRaw) : ngOut;
+                for (int k = start; k < start + count; k++) applyDecal(k, p, facing, m);
+            }
+        }
+    }
+}
+
+// ================================================================================================ BVH (Bvh.cs)
+
+struct Ray
+{
+    vec3 o; vec3 d; vec3 inv;
+    int nearX; int nearY; int nearZ;    // vec4 offsets of the near planes in a node: min bounds, or max for a negative direction
+    int kx; int ky; int kz;
+    float sx; float sy; float sz;
+    float okx; float oky; float okz;
+};
+
+float safeInv(float v) { return 1.0 / (abs(v) < 1e-12 ? copysign1(1e-12, v) : v); }
+
+Ray prepRay(vec3 o, vec3 d)
+{
+    Ray r;
+    r.o = o; r.d = d;
+    r.inv = vec3(safeInv(d.x), safeInv(d.y), safeInv(d.z));
+    r.nearX = r.inv.x >= 0.0 ? 0 : 2; r.nearY = r.inv.y >= 0.0 ? 4 : 6; r.nearZ = r.inv.z >= 0.0 ? 8 : 10;
+    float ax = abs(d.x), ay = abs(d.y), az = abs(d.z);
+    r.kz = ax > ay ? (ax > az ? 0 : 2) : (ay > az ? 1 : 2);
+    r.kx = r.kz == 2 ? 0 : r.kz + 1;
+    r.ky = r.kx == 2 ? 0 : r.kx + 1;
+    float dz = d[r.kz];
+    if (dz < 0.0) { int t = r.kx; r.kx = r.ky; r.ky = t; }
+    float dx = d[r.kx], dy = d[r.ky];
+    r.sz = 1.0 / dz; r.sx = dx * r.sz; r.sy = dy * r.sz;
+    r.okx = o[r.kx]; r.oky = o[r.ky]; r.okz = o[r.kz];
+    return r;
+}
+
+/// Watertight test of the triangle (va, vb, vc).
+bool intersectTri(vec3 va, vec3 vb, vec3 vc, Ray r, float tMax, out float t, out float b1, out float b2)
+{
+    t = 0.0; b1 = 0.0; b2 = 0.0;
+    float az = va[r.kz] - r.okz, bz = vb[r.kz] - r.okz, cz = vc[r.kz] - r.okz;
+    float ax = va[r.kx] - r.okx - r.sx * az;
+    float ay = va[r.ky] - r.oky - r.sy * az;
+    float bx = vb[r.kx] - r.okx - r.sx * bz;
+    float by = vb[r.ky] - r.oky - r.sy * bz;
+    float cx = vc[r.kx] - r.okx - r.sx * cz;
+    float cy = vc[r.ky] - r.oky - r.sy * cz;
+    precise float u = cx * by - cy * bx;
+    precise float v = ax * cy - ay * cx;
+    precise float w = bx * ay - by * ax;
+    if (u == 0.0 || v == 0.0 || w == 0.0)
+    {
+        u = float(double(cx) * double(by) - double(cy) * double(bx));
+        v = float(double(ax) * double(cy) - double(ay) * double(cx));
+        w = float(double(bx) * double(ay) - double(by) * double(ax));
+    }
+    if ((u < 0.0 || v < 0.0 || w < 0.0) && (u > 0.0 || v > 0.0 || w > 0.0)) return false;
+    float det = u + v + w;
+    if (det == 0.0) return false;
+    float tt = u * (r.sz * az) + v * (r.sz * bz) + w * (r.sz * cz);
+    if (det < 0.0) { tt = -tt; det = -det; u = -u; v = -v; w = -w; }
+    if (tt <= 0.0 || tt >= tMax * det) return false;
+    float inv = 1.0 / det;
+    t = tt * inv; b1 = v * inv; b2 = w * inv;
+    return true;
+}
+
+/// Excluded by its flags f, or one-sided and hit from behind.
+bool culled(int f, vec3 a, vec3 b, vec3 c, vec3 dir, int exclude)
+{
+    if (exclude != 0 && (f & exclude) != 0) return true;
+    if ((f & FLAG_ONESIDED) == 0) return false;
+    vec3 n = cross(b - a, c - a);
+    float l = length(n);
+    if (l > 0.0) n /= l;
+    return dot(n, dir) > 0.0;
+}
+
+bool alphaTested(int f) { return uHasAlpha != 0 && (f & FLAG_ALPHA) != 0; }
+
+float hash01(int prim, vec3 o, vec3 d)
+{
+    uint h = uint(prim) * 0x9E3779B1u;
+    h ^= floatBitsToUint(o.x) * 0x85EBCA6Bu;
+    h ^= floatBitsToUint(o.y) * 0xC2B2AE35u;
+    h ^= floatBitsToUint(o.z) * 0x27D4EB2Fu;
+    h ^= floatBitsToUint(d.x) * 0x165667B1u;
+    h ^= floatBitsToUint(d.y) * 0xD3A2646Cu;
+    h ^= floatBitsToUint(d.z) * 0xFD7046C5u;
+    h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
+    return float(h >> 8) * (1.0 / 16777216.0);
+}
+
+/// Slab test of child lanes 4h .. 4h+3 of the node at vec4 offset b: the hit lanes as 4 bits, their entry distances.
+uint slab4(int b, int h, Ray r, float tMax, out vec4 tNear)
+{
+    vec4 tx0 = (NB[b + r.nearX + h] - r.o.x) * r.inv.x;
+    vec4 tx1 = (NB[b + (r.nearX ^ 2) + h] - r.o.x) * r.inv.x;
+    vec4 ty0 = (NB[b + r.nearY + h] - r.o.y) * r.inv.y;
+    vec4 ty1 = (NB[b + (r.nearY ^ 2) + h] - r.o.y) * r.inv.y;
+    vec4 tz0 = (NB[b + r.nearZ + h] - r.o.z) * r.inv.z;
+    vec4 tz1 = (NB[b + (r.nearZ ^ 2) + h] - r.o.z) * r.inv.z;
+    tNear = max(max(tx0, ty0), max(tz0, vec4(0.0)));
+    vec4 tFar = min(min(tx1, ty1), min(tz1, vec4(tMax))) * ROBUST_SCALE;
+    bvec4 hit = lessThanEqual(tNear, tFar);
+    return (hit.x ? 1u : 0u) | (hit.y ? 2u : 0u) | (hit.z ? 4u : 0u) | (hit.w ? 8u : 0u);
+}
+
+// The farthest / nearest of the lanes in `mask` by entry distance, over constant lane indices so that the distances
+// and links stay in registers (a dynamically indexed array would live in scratch memory).
+#define LANE_FAR(tj, cj, bj) if ((mask & bj) != 0u && tj > t) { t = tj; child = cj; bit = bj; }
+#define LANE_NEAR(tj, cj, bj) if ((mask & bj) != 0u && tj < t) { t = tj; child = cj; bit = bj; }
+
+uint farthestLane(uint mask, vec4 t0, vec4 t1, ivec4 c0, ivec4 c1, out int child, out float t)
+{
+    uint bit = 0u; child = 0; t = -1.0;
+    LANE_FAR(t0.x, c0.x, 1u) LANE_FAR(t0.y, c0.y, 2u) LANE_FAR(t0.z, c0.z, 4u) LANE_FAR(t0.w, c0.w, 8u)
+    LANE_FAR(t1.x, c1.x, 16u) LANE_FAR(t1.y, c1.y, 32u) LANE_FAR(t1.z, c1.z, 64u) LANE_FAR(t1.w, c1.w, 128u)
+    return bit;
+}
+
+int nearestChild(uint mask, vec4 t0, vec4 t1, ivec4 c0, ivec4 c1)
+{
+    uint bit = 0u; int child = 0; float t = FLT_MAX;
+    LANE_NEAR(t0.x, c0.x, 1u) LANE_NEAR(t0.y, c0.y, 2u) LANE_NEAR(t0.z, c0.z, 4u) LANE_NEAR(t0.w, c0.w, 8u)
+    LANE_NEAR(t1.x, c1.x, 16u) LANE_NEAR(t1.y, c1.y, 32u) LANE_NEAR(t1.z, c1.z, 64u) LANE_NEAR(t1.w, c1.w, 128u)
+    return child;
+}
+
+int laneChild(int lane, ivec4 c0, ivec4 c1) { ivec4 c = lane < 4 ? c0 : c1; return c[lane & 3]; }
+
+bool intersectScene(vec3 origin, vec3 dir, inout float tMax, out int prim, out float b1, out float b2, int exclude)
+{
+    prim = -1; b1 = 0.0; b2 = 0.0;
+    Ray r = prepRay(origin, dir);
+    int stack[STACK_SIZE];
+    float stackT[STACK_SIZE];
+    int sp = 0;
+    int node = 0;                           // the root is always an inner node
+    while (true)
+    {
+        if (node >= 0)
+        {
+            int nb = node * NODE_V;
+            vec4 t0, t1;
+            uint mask = slab4(nb, 0, r, tMax, t0) | (slab4(nb, 1, r, tMax, t1) << 4);
+            if (mask != 0u)
+            {
+                ivec4 c0 = floatBitsToInt(NB[nb + 12]), c1 = floatBitsToInt(NB[nb + 13]);
+                // The nearest hit child is visited next; the others are stacked farthest first, so the nearer come off
+                // first (a full stack drops the farthest; it cannot fill for trees of sane depth).
+                while (bitCount(mask) > 1 && sp < STACK_SIZE)
+                {
+                    int c; float tc;
+                    mask &= ~farthestLane(mask, t0, t1, c0, c1, c, tc);
+                    stack[sp] = c; stackT[sp] = tc; sp++;
+                }
+                node = nearestChild(mask, t0, t1, c0, c1);
+                continue;
+            }
+        }
+        else
+        {
+            int v = ~node, start = v >> 3, cnt = (v & 7) + 1;
+            for (int i = start; i < start + cnt; i++)
+            {
+                vec4 ga = GV[3 * i], gb = GV[3 * i + 1], gc = GV[3 * i + 2];
+                float t, u1, u2;
+                int f = floatBitsToInt(ga.w);
+                if (intersectTri(ga.xyz, gb.xyz, gc.xyz, r, tMax, t, u1, u2) && !culled(f, ga.xyz, gb.xyz, gc.xyz, dir, exclude))
+                {
+                    if (alphaTested(f))
+                    {
+                        float a = coverage(i, u1, u2);
+                        if (a <= 0.0 || (a < 1.0 && hash01(i, origin, dir) >= a)) continue;
+                    }
+                    tMax = t; prim = i; b1 = u1; b2 = u2;
+                }
+            }
+        }
+        // Next: the nearest stacked node still within reach.
+        bool more = false;
+        while (sp > 0)
+        {
+            sp--;
+            if (stackT[sp] <= tMax) { node = stack[sp]; more = true; break; }
+        }
+        if (!more) break;
+    }
+    return prim >= 0;
+}
+
+bool occluded(vec3 origin, vec3 dir, float tMax, bool useTransmittance, inout vec3 transmittance, int exclude)
+{
+    Ray r = prepRay(origin, dir);
+    int stack[STACK_SIZE];
+    int sp = 0;
+    int node = 0;
+    while (true)
+    {
+        if (node >= 0)
+        {
+            int nb = node * NODE_V;
+            vec4 t0, t1;
+            uint mask = slab4(nb, 0, r, tMax, t0) | (slab4(nb, 1, r, tMax, t1) << 4);
+            if (mask != 0u)
+            {
+                // Any order will do (the first opaque hit ends the query): visit one hit child next, stack the others.
+                ivec4 c0 = floatBitsToInt(NB[nb + 12]), c1 = floatBitsToInt(NB[nb + 13]);
+                node = laneChild(findLSB(mask), c0, c1);
+                for (mask &= mask - 1u; mask != 0u && sp < STACK_SIZE; mask &= mask - 1u) stack[sp++] = laneChild(findLSB(mask), c0, c1);
+                continue;
+            }
+        }
+        else
+        {
+            int v = ~node, start = v >> 3, cnt = (v & 7) + 1;
+            for (int i = start; i < start + cnt; i++)
+            {
+                vec4 ga = GV[3 * i], gb = GV[3 * i + 1], gc = GV[3 * i + 2];
+                float t, a1, a2;
+                int f = floatBitsToInt(ga.w);
+                if (!intersectTri(ga.xyz, gb.xyz, gc.xyz, r, tMax, t, a1, a2) || culled(f, ga.xyz, gb.xyz, gc.xyz, dir, exclude)) continue;
+                if (alphaTested(f))
+                {
+                    float a = coverage(i, a1, a2);
+                    if (a <= 0.0) continue;
+                    if (a < 1.0)
+                    {
+                        transmittance *= 1.0 - a;
+                        if (maxc(transmittance) < 1e-4) return true;
+                        continue;
+                    }
+                }
+                if (!useTransmittance) return true;
+                // Per-material shadow transmittance (zero unless the material is transmissive, as on the CPU).
+                vec3 tr = F3(uMatF + floatBitsToInt(gb.w) * MAT_F + 17);
+                if (tr == vec3(0.0)) return true;
+                transmittance *= tr;
+                if (maxc(transmittance) < 1e-4) return true;
+            }
+        }
+        if (sp == 0) break;
+        node = stack[--sp];
+    }
+    return false;
+}
+
+// ================================================================================================ lights (Lights.cs, PunctualLights.cs)
+
+struct Rect { vec3 corner; vec3 ex; vec3 ey; vec3 n; vec3 center; vec3 radiance; float area; float exLen; float eyLen; bool visible; float lum; };
+
+Rect loadRect(int k)
+{
+    int o = uRect + k * RECT_F;
+    Rect r;
+    r.corner = F3(o); r.ex = F3(o + 3); r.ey = F3(o + 6); r.n = F3(o + 9); r.center = F3(o + 12); r.radiance = F3(o + 15);
+    r.area = S[o + 18]; r.exLen = S[o + 19]; r.eyLen = S[o + 20]; r.visible = S[o + 21] != 0.0; r.lum = S[o + 22];
+    return r;
+}
+
+bool rectIntersect(Rect l, vec3 o, vec3 d, inout float tMax)
+{
+    float dn = dot(d, l.n);
+    if (dn >= -1e-7) return false;
+    float t = dot(l.center - o, l.n) / dn;
+    if (!(t > 0.0) || t >= tMax) return false;
+    vec3 q = o + d * t - l.corner;
+    float u = dot(q, l.ex), v = dot(q, l.ey);
+    if (u < 0.0 || v < 0.0 || u > l.exLen * l.exLen || v > l.eyLen * l.eyLen) return false;
+    tMax = t;
+    return true;
+}
+
+struct SphRect { vec3 o; float x0; float y0; float x1; float y1; float z0; float b0; float b1; float k; vec3 x; vec3 y; vec3 z; float solidAngle; };
+
+SphRect makeSphRect(Rect l, vec3 o)
+{
+    SphRect s;
+    s.o = o;
+    s.x = l.ex / l.exLen; s.y = l.ey / l.eyLen; s.z = cross(s.x, s.y);
+    vec3 d = l.corner - o;
+    s.z0 = dot(d, s.z);
+    if (s.z0 > 0.0) { s.z = -s.z; s.z0 = -s.z0; }
+    s.x0 = dot(d, s.x); s.y0 = dot(d, s.y);
+    s.x1 = s.x0 + l.exLen; s.y1 = s.y0 + l.eyLen;
+    s.b0 = 0.0; s.b1 = 0.0; s.k = 0.0; s.solidAngle = 0.0;
+    if (abs(s.z0) < 1e-7 * (l.exLen + l.eyLen)) return s;
+    vec3 v00 = vec3(s.x0, s.y0, s.z0), v01 = vec3(s.x0, s.y1, s.z0), v10 = vec3(s.x1, s.y0, s.z0), v11 = vec3(s.x1, s.y1, s.z0);
+    vec3 n0 = normalize(cross(v00, v10)), n1 = normalize(cross(v10, v11)), n2 = normalize(cross(v11, v01)), n3 = normalize(cross(v01, v00));
+    float g0 = acos(clamp(-dot(n0, n1), -1.0, 1.0));
+    float g1 = acos(clamp(-dot(n1, n2), -1.0, 1.0));
+    float g2 = acos(clamp(-dot(n2, n3), -1.0, 1.0));
+    float g3 = acos(clamp(-dot(n3, n0), -1.0, 1.0));
+    s.b0 = n0.z; s.b1 = n2.z;
+    s.k = 2.0 * PI - g2 - g3;
+    s.solidAngle = max(0.0, g0 + g1 - s.k);
+    return s;
+}
+
+vec3 sphRectSample(SphRect s, vec2 uv)
+{
+    float u = uv.x, v = uv.y;
+    float au = u * s.solidAngle + s.k;
+    float sinAu = sin(au);
+    float fu = (cos(au) * s.b0 - s.b1) / (abs(sinAu) < 1e-12 ? 1e-12 : sinAu);
+    float cu = copysign1(1.0, fu) / sqrt(fu * fu + s.b0 * s.b0);
+    cu = clamp(cu, -0.9999999, 0.9999999);
+    float xu = -(cu * s.z0) / sqrt(1.0 - cu * cu);
+    xu = clamp(xu, s.x0, s.x1);
+    float dd = sqrt(xu * xu + s.z0 * s.z0);
+    float h0 = s.y0 / sqrt(dd * dd + s.y0 * s.y0);
+    float h1 = s.y1 / sqrt(dd * dd + s.y1 * s.y1);
+    float hv = h0 + v * (h1 - h0), hv2 = hv * hv;
+    float yv = hv2 < 1.0 - 1e-7 ? hv * dd / sqrt(1.0 - hv2) : s.y1;
+    yv = clamp(yv, s.y0, s.y1);
+    return s.o + xu * s.x + yv * s.y + s.z0 * s.z;
+}
+
+bool useSolidAngleSampling(Rect l, vec3 p) { vec3 v = l.center - p; return dot(v, v) < 1.5 * l.area; }
+
+float rectPdf(Rect l, vec3 from, vec3 hit)
+{
+    if (useSolidAngleSampling(l, from))
+    {
+        SphRect sr = makeSphRect(l, from);
+        if (sr.solidAngle > MIN_SOLID_ANGLE) return 1.0 / sr.solidAngle;
+    }
+    vec3 dv = hit - from;
+    float d2 = dot(dv, dv);
+    float cosL = -dot(l.n, dv) / sqrt(max(d2, 1e-20));
+    return d2 / (l.area * max(cosL, 1e-6));
+}
+
+// ---- environment (EnvLight + Distribution2D)
+
+vec3 envRadiance(vec3 d)
+{
+    float z = clamp(d.z, -1.0, 1.0);
+    float t = sqrt(abs(z));
+    t = t * t * (3.0 - 2.0 * t);
+    vec3 top = F3(uEnv), horizon = F3(uEnv + 3), bottom = F3(uEnv + 6);
+    vec3 c = z >= 0.0 ? mix(horizon, top, t) : mix(horizon, bottom, t);
+    if (S[uEnv + 16] != 0.0)
+    {
+        float g = dot(d, F3(uEnv + 12));
+        if (g > 0.0) c += F3(uEnv + 9) * pow(g, S[uEnv + 15]);
+    }
+    return c;
+}
+
+int findInterval(int offset, int count, float u)
+{
+    int lo = 0, hi = count - 1;
+    while (lo < hi)
+    {
+        int mid = (lo + hi + 1) >> 1;
+        if (S[offset + mid] <= u) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+vec3 envSample(vec2 u, out float pdf)
+{
+    int nu = uEnvNu, nv = uEnvNv;
+    float margInt = S[uEnv + 18];
+    int v = findInterval(uEnvMarg, nv, u.y);
+    float dv = u.y - S[uEnvMarg + v];
+    float wv = S[uEnvMarg + v + 1] - S[uEnvMarg + v];
+    if (wv > 0.0) dv /= wv;
+    int o = uEnvCdf + v * (nu + 1);
+    int iu = findInterval(o, nu, u.x);
+    float du = u.x - S[o + iu];
+    float wu = S[o + iu + 1] - S[o + iu];
+    if (wu > 0.0) du /= wu;
+    float pdfUv = margInt > 0.0 ? S[uEnvFunc + v * nu + iu] / margInt : 0.0;
+    vec2 uv = vec2(min((float(iu) + du) / float(nu), 0.99999994), min((float(v) + dv) / float(nv), 0.99999994));
+    float z = 1.0 - 2.0 * uv.y, phi = 2.0 * PI * uv.x;
+    float s = sqrt(max(0.0, 1.0 - z * z));
+    pdf = pdfUv / (4.0 * PI);
+    return vec3(s * cos(phi), s * sin(phi), z);
+}
+
+float envPdf(vec3 d)
+{
+    int nu = uEnvNu, nv = uEnvNv;
+    float margInt = S[uEnv + 18];
+    float phi = atan(d.y, d.x);
+    if (phi < 0.0) phi += 2.0 * PI;
+    vec2 p = vec2(phi / (2.0 * PI), (1.0 - clamp(d.z, -1.0, 1.0)) * 0.5);
+    int iu = clamp(int(p.x * float(nu)), 0, nu - 1);
+    int iv = clamp(int(p.y * float(nv)), 0, nv - 1);
+    return (margInt > 0.0 ? S[uEnvFunc + iv * nu + iu] / margInt : 0.0) / (4.0 * PI);
+}
+
+// ---- punctual lamps
+
+float puncAttenuation(int o, vec3 fromLight, float dist)
+{
+    float a = 1.0;
+    float invRange = S[o + 11];
+    if (invRange > 0.0)
+    {
+        float r = dist * invRange, r2 = r * r;
+        float w = 1.0 - r2 * r2;
+        if (!(w > 0.0)) return 0.0;
+        a = w * w;
+    }
+    if (int(S[o]) == 1)
+    {
+        float cd = dot(F3(o + 4), fromLight);
+        if (!(cd > S[o + 12])) return 0.0;
+        if (cd < S[o + 13])
+        {
+            float t = (cd - S[o + 12]) * S[o + 14];
+            a *= t * t * (3.0 - 2.0 * t);
+        }
+    }
+    return a;
+}
+
+float puncSelectionWeight(int j, vec3 p, vec3 ng)
+{
+    int o = uPunc + j * PUNC_F;
+    float lum = S[o + 10];
+    if (int(S[o]) == 2)
+    {
+        float c = -dot(ng, F3(o + 4));
+        return c > 0.0 ? lum * (c + 0.1) : 0.0;
+    }
+    float radius = S[o + 15];
+    vec3 v = F3(o + 1) - p;
+    float h = dot(ng, v);
+    if (!(h + radius > 0.0)) return 0.0;
+    float d2 = dot(v, v);
+    if (!(d2 > 1e-12)) return 0.0;
+    float d = sqrt(d2);
+    float att = puncAttenuation(o, -v / d, d);
+    if (!(att > 0.0)) return 0.0;
+    float cosS = max(h / d, 0.0);
+    return lum * att * (cosS + 0.1) / max(d2, max(radius * radius, 1e-12));
+}
+
+bool puncSample(int j, vec3 p, vec2 u, out vec3 wi, out vec3 Le, out float pdf, out float tMax)
+{
+    int o = uPunc + j * PUNC_F;
+    vec3 intensity = F3(o + 7);
+    if (int(S[o]) == 2)
+    {
+        wi = -F3(o + 4); Le = intensity; pdf = 1.0; tMax = 1e30;
+        return true;
+    }
+    wi = vec3(0.0); Le = vec3(0.0); pdf = 0.0; tMax = 0.0;
+    vec3 v = F3(o + 1) - p;
+    float d2 = dot(v, v);
+    if (!(d2 > 1e-12)) return false;
+    float d = sqrt(d2);
+    vec3 w = v / d;
+    float att = puncAttenuation(o, -w, d);
+    if (!(att > 0.0)) return false;
+    float radius = S[o + 15];
+    float r2 = radius * radius;
+    if (radius > 0.0 && d2 > r2 * 1.0002)
+    {
+        float sin2Max = r2 / d2;
+        float cosMax = sqrt(max(0.0, 1.0 - sin2Max));
+        float omc = sin2Max / (1.0 + cosMax);
+        float x = u.x * omc;
+        float cosT = 1.0 - x, sinT = sqrt(max(0.0, x * (2.0 - x)));
+        float phi = 2.0 * PI * u.y;
+        vec3 t, b;
+        basis(w, t, b);
+        wi = normalize(w * cosT + (t * cos(phi) + b * sin(phi)) * sinT);
+        float dSin = d * sinT;
+        float tS = d * cosT - sqrt(max(0.0, r2 - dSin * dSin));
+        pdf = 1.0 / (2.0 * PI * omc);
+        Le = intensity * (att / (PI * r2));
+        tMax = max(tS, 0.0) * (1.0 - 1e-3);
+        return pdf > 0.0 && finite1(pdf);
+    }
+    wi = w;
+    Le = intensity * (att / max(d2, r2));
+    pdf = 1.0;
+    tMax = d * (1.0 - 1e-3);
+    return true;
+}
+
+// ---- light selection (PathIntegrator.SelectionProbs), evaluated per light instead of into an array
+
+float lightWeight(int k, vec3 p, vec3 ng)
+{
+    if (k < uNumRects)
+    {
+        Rect rl = loadRect(k);
+        vec3 v = rl.center - p;
+        float d2 = dot(v, v);
+        if (!(d2 > 1e-12)) return 0.0;
+        float inv = 1.0 / sqrt(d2);
+        float cosL = -dot(rl.n, v) * inv;
+        if (!(cosL > 1e-4)) return 0.0;
+        float h = dot(ng, v);
+        float ext = 0.5 * (abs(dot(ng, rl.ex)) + abs(dot(ng, rl.ey)));
+        if (!(h + ext > 0.0)) return 0.0;
+        float cosS = max(h * inv, 0.0);
+        return rl.lum * rl.area * cosL * (cosS + 0.1) / max(d2, 0.25 * rl.area);
+    }
+    if (k == uEnvIndex) return uEnvWeight * clamp(0.55 + 0.45 * ng.z, 0.05, 1.0);
+    if (k == uEmIndex)
+    {
+        vec3 v = uEmCentre - p;
+        float d2 = max(dot(v, v), uEmRadius * uEmRadius);
+        float cosS = d2 > 0.0 ? max(dot(ng, v) / sqrt(d2), 0.0) : 1.0;
+        return uEmPower * (cosS + 0.1) / max(d2, 1e-12);
+    }
+    if (uPuncStart >= 0 && k >= uPuncStart) return puncSelectionWeight(k - uPuncStart, p, ng);
+    return 0.0;
+}
+
+/// Selection normalisation at a shading point: probs[k] = w > 0 ? w * a + b : 0. False when no light reaches it.
+bool selection(vec3 p, vec3 ng, out float a, out float b)
+{
+    float sum = 0.0; int allowed = 0;
+    for (int k = 0; k < uNumLights; k++)
+    {
+        float w = lightWeight(k, p, ng);
+        if (w > 0.0) { sum += w; allowed++; }
+    }
+    a = 0.0; b = 0.0;
+    if (!(sum > 0.0)) return false;
+    a = (1.0 - SELECTION_FLOOR) / sum; b = SELECTION_FLOOR / float(allowed);
+    return true;
+}
+
+float lightProb(int k, vec3 p, vec3 ng, float a, float b)
+{
+    float w = lightWeight(k, p, ng);
+    return w > 0.0 ? w * a + b : 0.0;
+}
+
+int pickLight(vec3 p, vec3 ng, float a, float b, float ul, out float prob)
+{
+    float acc = 0.0; int k = -1, last = -1; float lastP = 0.0;
+    prob = 0.0;
+    for (int i = 0; i < uNumLights; i++)
+    {
+        float pi = lightProb(i, p, ng, a, b);
+        if (pi <= 0.0) continue;
+        last = i; lastP = pi; acc += pi;
+        if (ul < acc) { k = i; prob = pi; break; }
+    }
+    if (k < 0) { k = last; prob = lastP; }
+    return k;
+}
+
+float triangleArea(int prim)
+{
+    vec3 a = GV[3 * prim].xyz;
+    return 0.5 * length(cross(GV[3 * prim + 1].xyz - a, GV[3 * prim + 2].xyz - a));
+}
+
+bool sampleLight(int k, vec3 p, vec2 u, out vec3 wi, out vec3 Le, out float pdf, out float tMax)
+{
+    wi = vec3(0.0); Le = vec3(0.0); pdf = 0.0; tMax = FAR;
+    if (k < uNumRects)
+    {
+        Rect rl = loadRect(k);
+        SphRect sr;
+        bool spherical = false;
+        if (useSolidAngleSampling(rl, p)) { sr = makeSphRect(rl, p); spherical = sr.solidAngle > MIN_SOLID_ANGLE; }
+        vec3 q = spherical ? sphRectSample(sr, u) : rl.corner + rl.ex * u.x + rl.ey * u.y;
+        vec3 dv = q - p;
+        float d2 = dot(dv, dv);
+        if (!(d2 > 1e-12)) return false;
+        float dist = sqrt(d2);
+        wi = dv / dist;
+        float cosL = -dot(rl.n, wi);
+        if (!(cosL > 1e-5)) return false;
+        pdf = spherical ? 1.0 / sr.solidAngle : d2 / (rl.area * cosL);
+        Le = rl.radiance;
+        tMax = dist * (1.0 - 1e-3);
+        return true;
+    }
+    if (k == uEnvIndex)
+    {
+        wi = envSample(u, pdf);
+        Le = envRadiance(wi);
+        tMax = FAR;
+        return pdf > 0.0;
+    }
+    if (k == uEmIndex && uNumEmTris > 0)
+    {
+        int lo = 0, hi = uNumEmTris - 1;
+        while (lo < hi) { int mid = (lo + hi) >> 1; if (S[uEmCdf + mid] >= u.x) hi = mid; else lo = mid + 1; }
+        float c0 = lo == 0 ? 0.0 : S[uEmCdf + lo - 1], c1 = S[uEmCdf + lo];
+        float ux = c1 > c0 ? clamp((u.x - c0) / (c1 - c0), 0.0, 0.99999994) : 0.5;
+        int tri = I[uEmTris + lo];
+        vec3 a = GV[3 * tri].xyz, b = GV[3 * tri + 1].xyz, c = GV[3 * tri + 2].xyz;
+        float su = sqrt(ux);
+        float b1 = u.y * su, b0 = 1.0 - su;
+        vec3 q = a * b0 + b * b1 + c * (su - b1);
+        vec3 cr = cross(b - a, c - a);
+        float area2 = length(cr);
+        if (!(area2 > 0.0)) return false;
+        vec3 ng = cr / area2;
+        vec3 dv = q - p;
+        float d2 = dot(dv, dv);
+        if (!(d2 > 1e-12)) return false;
+        float dist = sqrt(d2);
+        wi = dv / dist;
+        float cosL = dot(ng, wi);
+        if (!(cosL < -1e-5)) return false;
+        pdf = S[uEmProb + tri] / (0.5 * area2) * d2 / -cosL;
+        Le = loadMat(triMaterial(tri)).emission;
+        tMax = dist * (1.0 - 1e-3) - uRayEps;
+        return tMax > 0.0;
+    }
+    if (uPuncStart >= 0 && k >= uPuncStart && k - uPuncStart < uNumPunc)
+        return puncSample(k - uPuncStart, p, u, wi, Le, pdf, tMax);
+    return false;
+}
+
+bool isPunctual(int k) { return uPuncStart >= 0 && k >= uPuncStart; }
+
+// ================================================================================================ integrator (PathIntegrator.cs)
+
+vec3 clampMax(vec3 c, float mx)
+{
+    float m = maxc(c);
+    return m > mx ? c * (mx / m) : c;
+}
+
+void addL(inout vec3 L, vec3 c, bool indirect)
+{
+    if (!finite3(c)) return;
+    if (indirect) c = clampMax(c, uClamp);
+    L += c;
+}
+
+struct SampleResult { vec3 L; float alpha; bool catcher; float catchFull; float catchRef; };
+
+// Film index of the pixel being traced (main sets it). The denoiser features of a sample's first hit go straight into
+// the film (filmFeatures) instead of travelling with the path to its end: fewer live registers, and since a pixel's
+// samples run in order on one thread, the film still receives them in sample order (the sums are bit-identical).
+int gPixel;
+
+void filmFeatures(vec3 normal, vec3 albedo, vec3 position)
+{
+    if (uDenoise == 0) return;
+    int b = uFilmAov + gPixel * 10;
+    FILM[b] += normal.x; FILM[b + 1] += normal.y; FILM[b + 2] += normal.z;
+    FILM[b + 3] += albedo.x; FILM[b + 4] += albedo.y; FILM[b + 5] += albedo.z;
+    FILM[b + 6] += position.x; FILM[b + 7] += position.y; FILM[b + 8] += position.z;
+    FILM[b + 9] += 1.0;
+}
+
+void catcherSample(vec3 p, vec3 ng, vec3 ns, inout Sampler smp, inout uint rays, inout SampleResult res)
+{
+    res.catcher = true;
+    if (uNumLights == 0) return;
+    float sa, sb;
+    if (!selection(p, ng, sa, sb)) return;
+    float ul = get1D(smp);
+    vec2 u2 = get2D(smp, 3);
+    float prob;
+    int k = pickLight(p, ng, sa, sb, ul, prob);
+    vec3 wi, Le; float pdfSolid, tMax;
+    if (k < 0 || !sampleLight(k, p, u2, wi, Le, pdfSolid, tMax)) return;
+    float cosS = dot(wi, ns);
+    if (dot(wi, ng) <= 1e-5 || cosS <= 1e-5) return;
+    float c = luminance(Le) * cosS / (prob * pdfSolid);
+    vec3 origin = p + ng * uRayEps;
+    vec3 trFull = vec3(1.0), trRef = vec3(1.0);
+    rays += 2u;
+    if (!occluded(origin, wi, tMax, uUseShadowTr != 0, trFull, 0)) res.catchFull = c * luminance(trFull);
+    if (!occluded(origin, wi, tMax, false, trRef, FLAG_INSTANCE)) res.catchRef = c;
+}
+
+/// The state of a path between two of its vertices (the variables of PathIntegrator.Trace's loop).
+struct Path
+{
+    vec3 o; vec3 d; vec3 L; vec3 beta;
+    int nd; int spec; int vertex;
+    bool misValid; float prevPdf; vec3 prevP; vec3 prevNg;
+    float prevSa; float prevSb;            // light-selection normalisation at the previous vertex
+    bool dropArmed; bool transmittedSince; float aoPrev;
+};
+
+/// A camera path from o along d: PathIntegrator.Trace before its loop.
+void startPath(vec3 o, vec3 d, out Path st, out SampleResult res)
+{
+    res.L = vec3(0.0); res.alpha = 1.0;
+    res.catcher = false; res.catchFull = 0.0; res.catchRef = 0.0;
+    st.o = o; st.d = d; st.L = vec3(0.0); st.beta = vec3(1.0);
+    st.nd = 0; st.spec = 0; st.vertex = 0;
+    st.misValid = false; st.prevPdf = 0.0; st.prevP = vec3(0.0); st.prevNg = vec3(0.0); st.prevSa = 0.0; st.prevSb = 0.0;
+    st.dropArmed = false; st.transmittedSince = false; st.aoPrev = 1.0;
+}
+
+/// One iteration of PathIntegrator.Trace's loop: traces the path's next segment and scatters at its end. Returns true
+/// when the path has ended (res holds the sample); every exit of the CPU's loop is one here.
+bool extendPath(inout Path st, inout Sampler smp, inout uint rays, inout SampleResult res)
+{
+    vec3 o = st.o, d = st.d, L = st.L, beta = st.beta;
+    int nd = st.nd, spec = st.spec, vertex = st.vertex;
+    bool misValid = st.misValid;
+    float prevPdf = st.prevPdf; vec3 prevP = st.prevP, prevNg = st.prevNg;
+    float prevSa = st.prevSa, prevSb = st.prevSb;
+    bool dropArmed = st.dropArmed, transmittedSince = st.transmittedSince;
+    float aoPrev = st.aoPrev;
+
+    float tHit = FAR;
+    int prim; float b1, b2;
+    bool geo = intersectScene(o, d, tHit, prim, b1, b2, 0);
+    rays++;
+    int rectHit = -1;
+    for (int k = 0; k < uNumRects; k++)
+    {
+        Rect rk = loadRect(k);
+        if (vertex == 0 && !rk.visible) continue;
+        if (rectIntersect(rk, o, d, tHit)) { rectHit = k; geo = false; }
+    }
+
+    // ---------------------------------------------------------------- soft box hit
+    if (rectHit >= 0)
+    {
+        Rect rl = loadRect(rectHit);
+        vec3 hp = o + d * tHit;
+        if (vertex == 0)
+        {
+            filmFeatures(rl.n, vec3(1.0), hp);
+            L += rl.radiance;
+        }
+        else if (!(dropArmed && transmittedSince))
+        {
+            float w = 1.0;
+            if (misValid) w = powerHeuristic(prevPdf, lightProb(rectHit, prevP, prevNg, prevSa, prevSb) * rectPdf(rl, prevP, hp));
+            addL(L, beta * rl.radiance * w, nd >= 2);
+        }
+        { res.L = L; return true; }
+    }
+
+    // ---------------------------------------------------------------- escaped to the environment
+    if (!geo)
+    {
+        if (vertex == 0)
+        {
+            if (uTransparentBg != 0) { res.alpha = 0.0; res.L = L; return true; }
+            L = envRadiance(d);
+        }
+        else if (!(dropArmed && transmittedSince))
+        {
+            vec3 Le = envRadiance(d);
+            float w = 1.0;
+            if (misValid && uEnvIndex >= 0) w = powerHeuristic(prevPdf, lightProb(uEnvIndex, prevP, prevNg, prevSa, prevSb) * envPdf(d));
+            addL(L, beta * Le * (w * aoPrev), nd >= 2);
+        }
+        { res.L = L; return true; }
+    }
+
+    // ---------------------------------------------------------------- surface hit
+    vec4 g1 = GV[3 * prim + 1];
+    vec3 v0 = GV[3 * prim].xyz, v1 = g1.xyz, v2 = GV[3 * prim + 2].xyz;
+    float b0 = 1.0 - b1 - b2;
+    vec3 p = v0 * b0 + v1 * b1 + v2 * b2;
+    vec3 ngRaw = normalize(cross(v1 - v0, v2 - v0));
+    int matIndex = floatBitsToInt(g1.w);
+    Mat m = loadMat(matIndex);
+    bool entering = dot(d, ngRaw) < 0.0;
+    vec3 ng = entering ? ngRaw : -ngRaw;
+
+    int ni = uNrmOff + 3 * prim;
+    vec3 nsRaw = GV[ni].xyz * b0 + GV[ni + 1].xyz * b1 + GV[ni + 2].xyz * b2;
+    applyDetail(prim, matIndex, b0, b1, b2, p, v0, v1, v2, ngRaw, m, nsRaw);
+    float nl2 = dot(nsRaw, nsRaw);
+    vec3 ns;
+    if (nl2 > 1e-12)
+    {
+        ns = nsRaw / sqrt(nl2);
+        if (dot(ns, ngRaw) < 0.0) ns = -ns;
+        if (!entering) ns = -ns;
+    }
+    else ns = ng;
+
+    vec3 wo = -d;
+    float cosWo = dot(wo, ns);
+    if (cosWo < 0.02) ns = normalize(ns + wo * (0.02 - cosWo));
+    vec3 tx, ty;
+    basis(ns, tx, ty);
+    vec3 woL = vec3(dot(wo, tx), dot(wo, ty), dot(wo, ns));
+
+    if (vertex == 0)
+    {
+        filmFeatures(ns, m.emissive ? vec3(1.0) : aovAlbedo(m), p);
+        if (m.isBackdrop && uTransparentBg != 0)
+        {
+            res.alpha = 0.0;
+            if (uCatcher != 0) catcherSample(p, ng, ns, smp, rays, res);
+            res.L = L; return true;
+        }
+    }
+
+    // emission (front faces only)
+    if (m.emissive && entering && !(dropArmed && transmittedSince))
+    {
+        float w = 1.0;
+        if (vertex > 0 && misValid && uEmIndex >= 0)
+        {
+            vec3 dp = p - prevP;
+            float d2 = dot(dp, dp);
+            float cosL = max(abs(dot(ng, d)), 1e-6);
+            float pdfL = lightProb(uEmIndex, prevP, prevNg, prevSa, prevSb) * S[uEmProb + prim] / max(triangleArea(prim), 1e-20) * d2 / cosL;
+            w = powerHeuristic(prevPdf, pdfL);
+        }
+        addL(L, beta * m.emission * w, vertex > 0 && nd >= 2);
+    }
+    if (aoPrev < 1.0)
+    {
+        beta *= aoPrev;
+        aoPrev = 1.0;
+        if (!(maxc(beta) > 0.0)) { res.L = L; return true; }
+    }
+    float ao = m.occlusion;
+
+    Bsdf bsdf = makeBsdf(m, woL, entering, nd > 0 ? uAlphaFloor : 0.0);
+    misValid = false;
+
+    // ---------------------------------------------------------------- next-event estimation
+    float sa = 0.0, sb = 0.0;
+    bool nee = !bsdf.allDelta && uNumLights > 0 && selection(p, ng, sa, sb);
+    if (nee)
+    {
+        float ul = get1D(smp);
+        vec2 u2 = get2D(smp, 3 + 2 * vertex);
+        float probK;
+        int k = pickLight(p, ng, sa, sb, ul, probK);
+        vec3 wi, Le; float pdfSolid, tMaxS;
+        if (k >= 0 && sampleLight(k, p, u2, wi, Le, pdfSolid, tMaxS))
+        {
+            float side = dot(wi, ng);
+            if (side > 1e-5)
+            {
+                vec3 wiL = vec3(dot(wi, tx), dot(wi, ty), dot(wi, ns));
+                if (wiL.z > 1e-5)
+                {
+                    float pdfB;
+                    vec3 f = bsdfEval(bsdf, woL, wiL, pdfB);
+                    if (pdfB > 0.0 && (f.x > 0.0 || f.y > 0.0 || f.z > 0.0))
+                    {
+                        vec3 tr = vec3(1.0);
+                        rays++;
+                        if (!occluded(p + ng * uRayEps, wi, tMaxS, uUseShadowTr != 0, tr, 0))
+                        {
+                            float pdfL = probK * pdfSolid;
+                            float w = isPunctual(k) ? 1.0 : powerHeuristic(pdfL, pdfB);
+                            if (k == uEnvIndex) w *= ao;
+                            addL(L, beta * f * tr * Le * (wiL.z * w / pdfL), nd >= 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- scatter
+    vec2 ub = get2D(smp, 2 + 2 * vertex);
+    float uLobe = get1D(smp);
+    BsdfSample bs;
+    if (!bsdfSample(bsdf, woL, ub, uLobe, bs)) { res.L = L; return true; }
+    vec3 wiW = tx * bs.wi.x + ty * bs.wi.y + ns * bs.wi.z;
+    float sideS = dot(wiW, ng);
+    if (bs.isTransmission ? sideS >= -1e-6 : sideS <= 1e-6) { res.L = L; return true; }
+    if (bs.isDelta)
+    {
+        if (++spec > MAX_SPECULAR_EVENTS) { res.L = L; return true; }
+    }
+    else
+    {
+        if (nd >= uMaxDiffuse) { res.L = L; return true; }
+        nd++;
+        dropArmed = uTransparentShadows != 0 && !bs.isTransmission;
+        transmittedSince = false;
+    }
+    if (bs.isTransmission && dropArmed) transmittedSince = true;
+    beta *= bs.weight;
+    if (!finite3(beta)) { res.L = L; return true; }
+    float bm = maxc(beta);
+    if (!(bm > 1e-6)) { res.L = L; return true; }
+    misValid = nee && !bs.isDelta && !bs.isTransmission;
+    prevPdf = bs.pdf; prevP = p; prevNg = ng; prevSa = sa; prevSb = sb;
+    aoPrev = ao;
+
+    if (vertex >= 2)
+    {
+        float q = min(0.95, bm);
+        if (get1D(smp) >= q) { res.L = L; return true; }
+        beta /= q;
+    }
+
+    st.o = p + (bs.isTransmission ? -ng : ng) * uRayEps;
+    st.d = wiW;
+    st.L = L; st.beta = beta;
+    st.nd = nd; st.spec = spec; st.vertex = vertex + 1;
+    st.misValid = misValid; st.prevPdf = prevPdf; st.prevP = prevP; st.prevNg = prevNg; st.prevSa = prevSa; st.prevSb = prevSb;
+    st.dropArmed = dropArmed; st.transmittedSince = transmittedSince; st.aoPrev = aoPrev;
+    return false;
+}
+
+// ================================================================================================ camera + film (PathTracer.RenderTile)
+
+void generateRay(float fx, float fy, vec2 lensU, out vec3 o, out vec3 d)
+{
+    float sx = fx * uInvW * 2.0 - 1.0, sy = 1.0 - fy * uInvH * 2.0;
+    if (uOrtho != 0)
+    {
+        o = uCamPos + uCamRight * (sx * uHalfW) + uCamUp * (sy * uHalfH);
+        d = uCamFwd;
+        return;
+    }
+    d = normalize(uCamFwd + uCamRight * (sx * uTanX) + uCamUp * (sy * uTanY));
+    o = uCamPos;
+    if (uAperture > 0.0)
+    {
+        vec3 fp = uCamPos + d * (uFocus / max(dot(d, uCamFwd), 1e-6));
+        vec2 lens = concentricDisk(lensU) * uAperture;
+        o = uCamPos + uCamRight * lens.x + uCamUp * lens.y;
+        d = normalize(fp - o);
+    }
+}
+
+/// Pixel of work item `item`: the dispatch covers tile rows uTileRowOffset + k * uTileRowStride, 64 items per 8x8 tile.
+ivec2 itemPixel(uint item)
+{
+    uint perRow = uint(uTilesX) * 64u;
+    uint k = item / perRow, w = item - k * perRow;
+    uint l = w & 63u;
+    return ivec2(int(w >> 6) * 8 + int(l & 7u), (int(k) * uTileRowStride + uTileRowOffset) * 8 + int(l >> 3));
+}
+
+/// Persistent path tracing with path regeneration: each thread takes pixels from a counter (a wave's first takes are
+/// consecutive, so it starts on one 8x8 tile) and runs one path vertex per loop iteration. When its path ends it
+/// starts the next sample of its pixel, or its next pixel, in the same iteration in which the other threads of its
+/// wave extend theirs, so a wave no longer waits for its longest path before any thread can do new work.
+/// Every pixel is traced by one thread, its samples in order, each added to the film as it ends (the denoiser features
+/// at its first hit): the sums are the same additions in the same order whichever thread took the pixel and however a
+/// pass is split into dispatches, so a seed gives the same image every time.
+void main()
+{
+    uint rays = 0u;
+    ivec2 pix = ivec2(0);
+    uint pixelSeed = 0u;
+    int s = 0;
+    bool havePixel = false, fresh = true;
+    Path path; SampleResult res; Sampler smp;
+    while (true)
+    {
+        if (fresh)
+        {
+            if (!havePixel)
+            {
+                uint item;
+                do
+                {
+                    item = atomicAdd(RAYS[1], 1u);
+                    pix = itemPixel(item);
+                } while (item < uint(uItems) && (pix.x >= uWidth || pix.y >= uHeight));
+                if (item >= uint(uItems)) break;
+                gPixel = pix.y * uWidth + pix.x;
+                pixelSeed = combine32(uSeed, uint(gPixel));
+                s = 0;
+                havePixel = true;
+            }
+            smp = makeSampler(pixelSeed, uint(uSampleStart + s));
+            vec2 jit = get2D(smp, 0);
+            vec2 lens = get2D(smp, 1);
+            vec3 o, d;
+            generateRay(float(pix.x) + 0.5 + FILTER_RADIUS * tent(jit.x), float(pix.y) + 0.5 + FILTER_RADIUS * tent(jit.y), lens, o, d);
+            startPath(o, d, path, res);
+            fresh = false;
+        }
+        if (!extendPath(path, smp, rays, res)) continue;
+
+        // The sample is done: add it to the pixel's film sums.
+        vec3 L = res.L;
+        if (!finite3(L)) L = vec3(0.0);
+        int a = gPixel * 4;
+        FILM[a] += L.x; FILM[a + 1] += L.y; FILM[a + 2] += L.z; FILM[a + 3] += res.alpha;
+        if (uDenoise != 0)
+        {
+            float lum = luminance(L);
+            int lb = uFilmLum + gPixel * 2;
+            FILM[lb] += lum; FILM[lb + 1] += lum * lum;
+        }
+        if (res.catcher)
+        {
+            int cb = uFilmCatch + gPixel * 3;
+            FILM[cb] += res.catchFull; FILM[cb + 1] += res.catchRef; FILM[cb + 2] += 1.0;
+        }
+        fresh = true;
+        if (++s == uSampleCount) havePixel = false;
+    }
+    atomicAdd(RAYS[0], rays);
+}

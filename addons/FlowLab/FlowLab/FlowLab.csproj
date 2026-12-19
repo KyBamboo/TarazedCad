@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- FlowLab: the Flow workspace (wind tunnel and pipe flow studies) inside TarazedCad. One self-contained add-on
+       DLL: the solver (../FlowLab.Core) is compiled in, so only FlowLab.dll goes into <app>/addons. -->
+  <PropertyGroup>
+    <RootNamespace>FlowLab</RootNamespace>
+    <AssemblyName>FlowLab</AssemblyName>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\TarazedCad.Core\TarazedCad.Core.csproj" Private="false" />
+    <Compile Include="..\FlowLab.Core\**\*.cs" Exclude="..\FlowLab.Core\bin\**;..\FlowLab.Core\obj\**" LinkBase="Core" />
+  </ItemGroup>
+  <Target Name="DeployToApp" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildThisFileDirectory)..\..\..\src\TarazedCad.App\bin\$(Configuration)\$(TargetFramework)\addons" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

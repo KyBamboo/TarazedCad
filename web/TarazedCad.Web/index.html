@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The page is the program's window: it is not zoomed or scrolled by fingers, and it fills the screen around a
+     notch. With a keyboard on the screen the page becomes as tall as what is left above it. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<title>TarazedCad: free 3D CAD in your browser</title>
+<meta name="description" content="Free parametric 3D CAD that runs in your browser: sketches, solids, assemblies, drawings and renders. Nothing to install, no account, open source.">
+<link rel="canonical" href="https://tarazedcad.com/">
+<meta name="theme-color" content="#f2f3f5">
+<meta name="color-scheme" content="light">
+<!-- What a link to the site shows where it is shared (a chat, a search page): the title, a line, and social.png
+     (tools/make_social.py; web/pack.py puts it in the site). The same facts for search engines as structured data. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TarazedCad">
+<meta property="og:title" content="TarazedCad: free 3D CAD in your browser">
+<meta property="og:description" content="Free parametric 3D CAD that runs in your browser: sketches, solids, assemblies, drawings and renders. Nothing to install, no account, open source.">
+<meta property="og:url" content="https://tarazedcad.com/">
+<meta property="og:image" content="https://tarazedcad.com/social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="TarazedCad: the name, its motto and a rendered model rocket">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="TarazedCad: free 3D CAD in your browser">
+<meta name="twitter:description" content="Free parametric 3D CAD that runs in your browser: sketches, solids, assemblies, drawings and renders. Nothing to install, no account, open source.">
+<meta name="twitter:image" content="https://tarazedcad.com/social.png">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "name": "TarazedCad",
+ "url": "https://tarazedcad.com/",
+ "description": "Free parametric 3D CAD that runs in your browser: sketches, solids, assemblies, drawings and renders. Nothing to install, no account, open source.",
+ "applicationCategory": "DesignApplication",
+ "operatingSystem": "Any (web browser)",
+ "image": "https://tarazedcad.com/social.png",
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ },
+ "author": {
+  "@type": "Person",
+  "name": "Kyle Tucker"
+ },
+ "license": "https://opensource.org/licenses/MIT",
+ "isAccessibleForFree": true
+}
+</script>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  html, body { margin: 0; height: 100%; background: #f2f3f5; color: #1b2733; font: 14px system-ui, "Segoe UI", sans-serif; overflow: hidden;
+               overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  /* The one real text field, out of sight: it has the focus while a text field of the interface is typed in on a
+     device with no keys, which is what brings that device's keyboard up (page.js). 16px keeps Safari from zooming. */
+  #keys { position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; pointer-events: none; }
+  #keys-button { position: fixed; right: 56px; top: 2px; width: 44px; height: 44px; padding: 0; font-size: 24px; line-height: 1; color: #1b2733;
+                 background: #ffffff; border: 1px solid #d5d9df; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
+  /* The card in the middle: what is happening until the program is up, and what went wrong if it cannot be. */
+  #shell { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(520px, 92vw); max-height: 90vh; overflow: auto;
+           padding: 22px 26px; background: #ffffff; border: 1px solid #d5d9df; border-radius: 10px; box-shadow: 0 2px 14px rgba(0, 0, 0, .08);
+           -webkit-user-select: text; user-select: text; touch-action: auto; }
+  #shell .name { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 600; }
+  #shell .name img { width: 44px; height: 44px; }
+  #shell .motto { margin: 12px 0 0; font-style: italic; color: #3a4654; line-height: 1.45; }
+  #status { margin: 14px 0 8px; white-space: pre-wrap; }
+  #bar { height: 6px; background: #e4e7ec; border-radius: 3px; overflow: hidden; }
+  #bar div { width: 0; height: 100%; background: #2f7fd6; border-radius: 3px; transition: width .15s linear; }
+  #detail { margin: 10px 0 0; padding: 10px 12px; max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
+            font: 12px ui-monospace, Consolas, monospace; background: #f6f7f9; border: 1px solid #e1e4e9; border-radius: 6px; }
+  #shell button, #small button { margin-top: 12px; padding: 8px 16px; font: inherit; color: #ffffff; background: #2f7fd6; border: 0; border-radius: 6px; }
+  #shell .about { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid #e4e7ec; color: #5b6876; font-size: 12.5px; line-height: 1.5; }
+  #shell a { color: #1f6fc4; }
+  /* A note at the bottom when the screen is small for the program. */
+  #small { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); box-sizing: border-box; width: min(440px, 94vw); padding: 12px 16px;
+           background: #ffffff; border: 1px solid #d5d9df; border-radius: 10px; box-shadow: 0 2px 14px rgba(0, 0, 0, .16); line-height: 1.4; }
+  #small button { margin: 8px 0 0; }
+  /* The question "which kind of file?" where the browser has no "save as" of its own (page.js, withFormat). */
+  #format { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); box-sizing: border-box; width: min(460px, 94vw); padding: 16px 18px;
+            background: #ffffff; border: 1px solid #d5d9df; border-radius: 10px; box-shadow: 0 2px 14px rgba(0, 0, 0, .16); line-height: 1.4; }
+  #format button { margin: 10px 6px 0 0; padding: 8px 14px; font: inherit; color: #ffffff; background: #2f7fd6; border: 0; border-radius: 6px; }
+  #format button.quiet { color: #1b2733; background: #e9ecf0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+<input id="keys" type="text" inputmode="none" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true" tabindex="-1">
+<button id="keys-button" type="button" hidden title="Show the keyboard" aria-label="Show the keyboard">&#9000;</button>
+<div id="shell" role="status">
+  <div class="name"><img src="icon.svg" alt=""><span>TarazedCad</span></div>
+  <p class="motto">CAD should be as easy to reach as finding a star without a telescope in the night sky.</p>
+  <p id="status">Loading...</p>
+  <div id="bar"><div></div></div>
+  <pre id="detail" hidden></pre>
+  <button id="reload" type="button" hidden>Reload the page</button>
+  <p class="about">Free and easy 3D CAD. This page is the whole program: it runs in your browser. Your files stay on your computer and nothing is uploaded.
+    <a href="about/">About TarazedCad</a> &middot; <a id="source" target="_blank" rel="noopener">Source code</a> &middot; MIT licence &middot; &copy; 2026 Kyle Tucker</p>
+  <noscript><p>TarazedCad is a program written for the browser: it needs JavaScript to be allowed for this page. <a href="about/">What it is and what it does</a>.</p></noscript>
+</div>
+<div id="small" hidden>This screen is small for TarazedCad: it is drawn smaller to fit, and part of the toolbar is out of reach. A tablet held sideways or a computer shows all of it. You can still try it here.
+  <br><button type="button">Carry on</button></div>
+<script>
+// The shell: what a visitor's browser meets before the program. It shows the card above, checks that this
+// browser can run the program at all (and says which part is missing if not), asks the site which build it holds
+// (build.json, written by web/pack.py) and loads that build's page.js. Every file after this one is fetched with
+// "?v=<build>", so a visitor never runs one build's page or worker against another build's runtime: the browser
+// and GitHub Pages keep files for a while, but a file of a new build has an address nobody has kept.
+// This script is kept plain (no modules, nothing newer than a browser of 2017 reads) so that it can speak on old
+// browsers too.
+(function () {
+    var SOURCE = 'https://github.com/KyBamboo/TarazedCad';      // where the source code is: the one place this address is written
+    var $ = function (id) { return document.getElementById(id); };
+    var shell = window.tarazedShell = {
+        source: SOURCE, build: null, up: false,
+        // A line of what is happening, and how far along (bytes of how many), while loading.
+        say: function (text) { if (!shell.up) $('status').textContent = text; },
+        progress: function (loaded, total) { $('bar').firstElementChild.style.width = (total > 0 ? Math.min(100, 100 * loaded / total) : 0).toFixed(1) + '%'; },
+        // The program is up: the card goes.
+        done: function () { shell.up = true; $('shell').hidden = true; },
+        // It cannot start, or it stopped: the card says so in plain words, with the error's own text below and a
+        // way to reload.
+        fail: function (what, detail, reload) {
+            shell.up = false; shell.failed = true;
+            $('shell').hidden = false; $('bar').hidden = true;
+            // (The picture the program last drew is taken away: a frame given up half way leaves a dark canvas.)
+            $('view').style.visibility = 'hidden';
+            $('status').textContent = what;
+            $('detail').hidden = !detail; $('detail').textContent = detail || '';
+            $('reload').hidden = reload === false;
+        }
+    };
+    $('source').href = SOURCE;
+    $('reload').onclick = function () { if (shell.beforeReload) shell.beforeReload(); location.reload(); };
+    window.addEventListener('error', function (e) { if (!shell.up && !shell.failed) shell.fail('TarazedCad could not start.', String(e.message || e)); });
+    window.addEventListener('unhandledrejection', function (e) { if (!shell.up && !shell.failed) shell.fail('TarazedCad could not start.', String(e.reason && e.reason.stack || e.reason)); });
+
+    // What the program needs of a browser, and since when the browsers have had it.
+    var HAVE = 'Browsers that have everything it needs: Chrome and Edge 95 or later, Firefox 114 or later, Safari 17 or later (on a Mac, an iPad or an iPhone).';
+    function missing(packed) {
+        var canvas = $('view'), lacks = [];
+        if (typeof WebAssembly !== 'object' || !WebAssembly.instantiateStreaming) lacks.push('WebAssembly (the program is compiled to it)');
+        if (!('noModule' in HTMLScriptElement.prototype)) lacks.push('JavaScript modules');
+        var moduleWorkers = false;
+        try {
+            // A browser that knows module workers reads the "type" it is given; one that does not never looks.
+            var probe = new Worker(URL.createObjectURL(new Blob([''], { type: 'text/javascript' })), { get type() { moduleWorkers = true; return 'module'; } });
+            probe.terminate();
+        } catch (e) { }
+        if (!moduleWorkers) lacks.push('module workers (the program runs beside the page, so the page never freezes)');
+        if (!canvas.transferControlToOffscreen || typeof OffscreenCanvas !== 'function') lacks.push('OffscreenCanvas (the program draws from its worker)');
+        else { try { if (!new OffscreenCanvas(1, 1).getContext('webgl2')) lacks.push('WebGL 2 on an OffscreenCanvas (3D graphics drawn from a worker; it may also be turned off, or the graphics driver refused)'); } catch (e) { lacks.push('WebGL 2 on an OffscreenCanvas'); } }
+        if (packed && typeof DecompressionStream !== 'function') lacks.push('DecompressionStream (the program is sent compressed)');
+        return lacks;
+    }
+    function start(build) {
+        shell.build = build;
+        var lacks = missing(build && build.packed && build.packed.length > 0);
+        if (lacks.length) { shell.fail('This browser cannot run TarazedCad. It lacks:\n• ' + lacks.join('\n• ') + '\n\n' + HAVE, '', false); return; }
+        shell.say('Loading TarazedCad...');
+        // (A function made from text, so that a browser too old for "import()" still read this script and spoke.)
+        new Function('url', 'return import(url)')('./page.js' + (build && build.build ? '?v=' + build.build : ''))
+            .catch(function (e) { shell.fail('TarazedCad could not be loaded. The connection may have dropped: reload to try again.', String(e && e.stack || e)); });
+    }
+    // Which build the site holds now: never taken from a cache. A site that was not packed has no such file.
+    if (!window.fetch) { shell.fail('This browser cannot run TarazedCad: it is too old.\n\n' + HAVE, '', false); return; }
+    fetch('./build.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(start);
+})();
+</script>
+</body>
+</html>

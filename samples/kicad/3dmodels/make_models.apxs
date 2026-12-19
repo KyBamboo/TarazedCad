@@ -1,0 +1,53 @@
+# TarazedCad sample: simplified stand-in 3D models for the demo board's connectors (not vendor models).
+# Run from the repository root:  TarazedCad --script samples/kicad/3dmodels/make_models.apxs
+# Writes BarrelJack_Demo.step, USB_B_Demo.step and DSUB-9_Female_Horizontal_Demo.step next to this script.
+#
+# All use KiCad's footprint frame: origin on the board edge, the mating face toward -X, X+ into the board,
+# Z = 0 on the board's top surface (the 1.6 mm board lies at Z -1.6 .. 0 for X >= 0), units mm.
+
+# ---- DC barrel jack: a block on the board, its face 1 mm outside the edge, the socket bored into it ----
+ops.wm.new()
+ops.feature.box(plane="XY", center_x="6.5 mm", center_y="0 mm", length="15 mm", width="9 mm", height="11 mm", name="Body")
+ops.feature.construction_plane(mode="Offset", reference="YZ", distance="-1 mm", name="Face")
+ops.select.item(kind="ConstructionPlane", key="Face")
+ops.feature.cylinder(center_x="0 mm", center_y="6.5 mm", diameter="6.3 mm", height="10 mm", operation="Cut", name="Socket")
+ops.body.appearance(material="ABS - Black Matte")
+ops.feature.construction_plane(mode="Offset", reference="YZ", distance="1 mm", name="Pin Plane")
+ops.select.item(kind="ConstructionPlane", key="Pin Plane")
+ops.feature.cylinder(center_x="0 mm", center_y="6.5 mm", diameter="2 mm", height="8 mm", operation="NewBody", name="Centre Pin")
+ops.select.bodies(feature="Centre Pin")
+ops.body.appearance(material="Nickel Plated")
+ops.export.file(file_path="samples/kicad/3dmodels/BarrelJack_Demo.step")
+
+# ---- USB-B receptacle: a metal shell on the board, its face 1 mm outside the edge, the opening cut into it ----
+ops.wm.new()
+ops.feature.box(plane="XY", center_x="7 mm", center_y="0 mm", length="16 mm", width="12 mm", height="11 mm", name="Shell")
+ops.feature.construction_plane(mode="Offset", reference="YZ", distance="-1 mm", name="Face")
+ops.select.item(kind="ConstructionPlane", key="Face")
+ops.feature.box(center_x="0 mm", center_y="5.6 mm", length="8.4 mm", width="7.6 mm", height="9 mm", operation="Cut", name="Opening")
+ops.body.appearance(material="Nickel Plated")
+ops.feature.construction_plane(mode="Offset", reference="YZ", distance="0.5 mm", name="Tongue Plane")
+ops.select.item(kind="ConstructionPlane", key="Tongue Plane")
+ops.feature.box(center_x="0 mm", center_y="5.6 mm", length="5.4 mm", width="3 mm", height="7 mm", operation="NewBody", name="Tongue")
+ops.select.bodies(feature="Tongue")
+ops.body.appearance(material="ABS - White Glossy")
+ops.export.file(file_path="samples/kicad/3dmodels/USB_B_Demo.step")
+
+# ---- DE-9 female, horizontal (right angle): flange at the edge, D shell outside, plastic body on the board ----
+ops.wm.new()
+ops.feature.box(plane="YZ", center_x="0 mm", center_y="5 mm", length="30.8 mm", width="12.5 mm", height="-1 mm", name="Flange")
+ops.sketch.create(plane="YZ")
+ops.sketch.line(x1=-8.15, y1=9.0, x2=8.15, y2=9.0)
+ops.sketch.line(x1=8.15, y1=9.0, x2=6.74, y2=1.0)
+ops.sketch.line(x1=6.74, y1=1.0, x2=-6.74, y2=1.0)
+ops.sketch.line(x1=-6.74, y1=1.0, x2=-8.15, y2=9.0)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.extrude(distance="-6 mm", start_offset="-1 mm", operation="Join", name="D Shell")
+ops.feature.cylinder(plane="YZ", center_x="12.495 mm", center_y="5 mm", diameter="4.8 mm", height="-5 mm", operation="Join", name="Jackscrew A")
+ops.feature.cylinder(plane="YZ", center_x="-12.495 mm", center_y="5 mm", diameter="4.8 mm", height="-5 mm", operation="Join", name="Jackscrew B")
+ops.body.appearance(material="Nickel Plated")
+ops.feature.box(plane="XY", center_x="4.5 mm", center_y="0 mm", length="9 mm", width="19 mm", height="10 mm", operation="NewBody", name="Housing")
+ops.select.bodies(feature="Housing")
+ops.body.appearance(material="ABS - Black Matte")
+ops.export.file(file_path="samples/kicad/3dmodels/DSUB-9_Female_Horizontal_Demo.step")

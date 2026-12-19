@@ -1,0 +1,113 @@
+# TarazedCad sample: Desk - a standing desk in three sizes (configurations)
+# Run:  TarazedCad --script samples/desk.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/desk.apxs --exec "ops.config.activate(config='Wide')" --exec "ops.wm.configurations()" --screenshot c.png
+#
+# A sit-stand desk is built once; a configuration table makes the Compact, Standard and Wide versions: different
+# lengths, depths and heights, a drawer (left out of the Compact), a cable tray (left out of the Standard), the wood of
+# the top and part numbers. Every version is exported to STEP and its drawing to PDF (each with its own part number,
+# description and finish in the title block).
+
+# ---- driving parameters -------------------------------------------------
+param L = 1400 mm
+param W = 700 mm
+param H = 1100 mm
+param top_t = 28 mm
+param inset = 220 mm
+
+# ---- top ----------------------------------------------------------------
+ops.feature.box(z="H - top_t", length="L", width="W", height="top_t", name="Top")
+ops.select.edges(body="Body1", kind="Z")
+ops.feature.fillet(radius="40 mm", name="Top Corners")
+
+# ---- left leg: foot, outer column, inner column; then all three mirrored to the right ----
+ops.feature.box(x="-(L/2 - inset)", length="90 mm", width="W - 60 mm", height="30 mm", operation="NewBody", name="Foot")
+ops.feature.box(x="-(L/2 - inset)", z="30 mm", length="90 mm", width="70 mm", height="H/2", operation="NewBody", name="Outer Column")
+ops.feature.box(x="-(L/2 - inset)", z="30 mm + H/2", length="74 mm", width="54 mm", height="H/2 - 30 mm - top_t", operation="NewBody", name="Inner Column")
+ops.select.bodies(feature="Foot")
+ops.select.bodies(feature="Outer Column", extend=True)
+ops.select.bodies(feature="Inner Column", extend=True)
+ops.feature.mirror(plane="YZ", operation="NewBody", name="Right Leg")
+
+# ---- crossbar under the top, and the keypad on the front edge -----------------
+ops.feature.box(z="H - top_t - 50 mm", length="L - 2*inset - 74 mm", width="60 mm", height="30 mm", operation="NewBody", name="Crossbar")
+ops.feature.box(x="L/2 - 160 mm", y="-(W/2 - 30 mm)", z="H - top_t - 16 mm", length="120 mm", width="50 mm", height="16 mm", operation="NewBody", name="Keypad")
+
+# ---- drawer (front, left of centre) and cable tray (back): each is one feature, so one cell suppresses it ----
+ops.feature.box(x="-120 mm", y="-(W/2 - 190 mm)", z="H - top_t - 80 mm", length="420 mm", width="340 mm", height="80 mm", operation="NewBody", name="Drawer")
+ops.sketch.create(plane="YZ")
+ops.sketch.line(x1=W/2 - 170, y1=H - top_t, x2=W/2 - 170, y2=H - top_t - 70)
+ops.sketch.line(x1=W/2 - 170, y1=H - top_t - 70, x2=W/2 - 50, y2=H - top_t - 70)
+ops.sketch.line(x1=W/2 - 50, y1=H - top_t - 70, x2=W/2 - 50, y2=H - top_t)
+ops.sketch.line(x1=W/2 - 50, y1=H - top_t, x2=W/2 - 54, y2=H - top_t)
+ops.sketch.line(x1=W/2 - 54, y1=H - top_t, x2=W/2 - 54, y2=H - top_t - 66)
+ops.sketch.line(x1=W/2 - 54, y1=H - top_t - 66, x2=W/2 - 166, y2=H - top_t - 66)
+ops.sketch.line(x1=W/2 - 166, y1=H - top_t - 66, x2=W/2 - 166, y2=H - top_t)
+ops.sketch.line(x1=W/2 - 166, y1=H - top_t, x2=W/2 - 170, y2=H - top_t)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.extrude(extent="Symmetric", distance="L/2 - inset - 100 mm", operation="NewBody", name="Cable Tray")
+
+# ---- appearances -----------------------------------------------------------
+ops.body.appearance(bodies=["Body1"], material="Wood - Oak")
+ops.select.bodies(feature="Foot")
+ops.select.bodies(feature="Outer Column", extend=True)
+ops.select.bodies(feature="Inner Column", extend=True)
+ops.select.bodies(feature="Right Leg", extend=True)
+ops.select.bodies(feature="Crossbar", extend=True)
+ops.select.bodies(feature="Cable Tray", extend=True)
+ops.body.appearance(material="Powder Coat - Black")
+ops.select.bodies(feature="Inner Column")
+ops.body.appearance(material="Aluminum - Brushed")
+ops.select.bodies(feature="Keypad")
+ops.body.appearance(material="ABS - Black Matte")
+ops.select.bodies(feature="Drawer")
+ops.body.appearance(material="Paint - Gloss White")
+ops.select.none()
+
+# ---- configuration table -------------------------------------------------
+ops.config.add(name="Compact", part_number="DESK-120", description="Standing desk 1200 x 600, cable tray, no drawer")
+ops.config.add(name="Standard", part_number="DESK-140", description="Standing desk 1400 x 700, drawer")
+ops.config.add(name="Wide", part_number="DESK-180", description="Standing desk 1800 x 800, drawer and cable tray")
+ops.config.add_column(kind="parameter", target="L")
+ops.config.add_column(kind="parameter", target="W")
+ops.config.add_column(kind="parameter", target="H")
+ops.config.add_column(kind="suppression", target="Drawer")
+ops.config.add_column(kind="suppression", target="Cable Tray")
+ops.config.add_column(kind="appearance", target="Body1")
+ops.config.add_column(kind="document", target="Finish")
+
+# Base design ("Default"): the Standard size with everything fitted, oak top.
+ops.config.set_cell(config="Default", column="Body1.appearance", value="Wood - Oak")
+ops.config.set_cell(config="Default", column="Finish", value="Oak veneer, clear lacquer")
+
+ops.config.set_cell(config="Compact", column="L", value="1200 mm")
+ops.config.set_cell(config="Compact", column="W", value="600 mm")
+ops.config.set_cell(config="Compact", column="H", value="1050 mm")
+ops.config.set_cell(config="Compact", column="Drawer.suppressed", value="suppressed")
+ops.config.set_cell(config="Compact", column="Body1.appearance", value="Wood - Maple")
+ops.config.set_cell(config="Compact", column="Finish", value="Maple veneer, clear lacquer")
+
+ops.config.set_cell(config="Standard", column="L", value="1400 mm")
+ops.config.set_cell(config="Standard", column="Cable Tray.suppressed", value="suppressed")
+
+ops.config.set_cell(config="Wide", column="L", value="1800 mm")
+ops.config.set_cell(config="Wide", column="W", value="800 mm")
+ops.config.set_cell(config="Wide", column="H", value="1200 mm")
+ops.config.set_cell(config="Wide", column="Body1.appearance", value="Wood - Walnut")
+ops.config.set_cell(config="Wide", column="Finish", value="Walnut veneer, oiled")
+
+# ---- drawing: the title block takes the active configuration's part number, description and finish ----
+ops.drawing.title_block(company="TarazedCad Sample", title="Standing desk", material="Veneered board, steel frame", drawn_by="TC", date="today")
+ops.drawing.new_sheet(size="AnsiB", name="Desk")
+ops.drawing.base_view(orientation="front", scale="1:10", position=[130, 96])
+ops.drawing.projected_view(parent="Front", direction="top")
+ops.drawing.projected_view(parent="Front", direction="top-right", position=[340, 200], scale="1:20")
+ops.drawing.dimension(view="Front", kind="horizontal", model_points=[[-525, -320, 0], [525, -320, 0]])
+ops.drawing.dimension(view="Front", kind="vertical", model_points=[[-525, -320, 0], [-660, -350, 1100]])
+
+# ---- check every version, export one STEP and one drawing PDF per version, show the Wide desk ----
+ops.config.list(check=True)
+ops.config.export_all(pattern="{name}_{partnumber}.step", folder="out/desk")
+ops.config.export_all(pattern="{name}_{partnumber}.pdf", folder="out/desk")
+ops.config.activate(config="Wide")
+ops.history.mark_version(comment="Desk family: Compact, Standard and Wide configurations")

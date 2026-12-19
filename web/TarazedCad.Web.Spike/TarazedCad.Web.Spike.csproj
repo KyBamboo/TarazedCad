@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The first step of TarazedCad in the browser: the core (the Tarazed kernel, sketches, features, scripts, files) built
+    for WebAssembly as it stands, with no window. It runs sample scripts and one heavy design and prints what the
+    desktop prints, so the two can be held against each other. Not in TarazedCad.sln: building it needs the .NET
+    workload "wasm-tools", which the desktop build does not. See ../README.md.
+  -->
+  <PropertyGroup>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <WasmMainJSPath>main.mjs</WasmMainJSPath>
+    <!-- Designs and features are written and read as JSON by reflection; a browser build turns that off unless told. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <!-- Only the framework is trimmed. TarazedCad's own assemblies find features and operators by reflection. -->
+    <TrimMode>partial</TrimMode>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <EmbeddedResource Include="res\*" LogicalName="res.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\samples\rocket.apxs;..\..\samples\fillets.apxs;..\..\samples\desk.apxs;..\..\samples\satellite.apxs;..\..\samples\boat.apxs" LogicalName="res.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\tests\TarazedCad.Core.Tests\Data\igloo_route_pipe.apx" LogicalName="res.%(Filename)%(Extension)" />
+    <WasmExtraFilesToDeploy Include="index.html" />
+    <ProjectReference Include="..\..\src\TarazedCad.Core\TarazedCad.Core.csproj" />
+  </ItemGroup>
+</Project>

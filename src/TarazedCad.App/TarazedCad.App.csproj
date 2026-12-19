@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>TarazedCad</AssemblyName>
+    <RootNamespace>TarazedCad.App</RootNamespace>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <!-- Explorer/taskbar icon of TarazedCad.exe (Win32 resource; the window loads it from the exe too). See tools/make_icon.py. -->
+    <ApplicationIcon>..\..\assets\icon\tarazedcad.ico</ApplicationIcon>
+  </PropertyGroup>
+  <!-- GUI subsystem on Windows, including when cross-publishing for win-* from another OS. -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT' or $(RuntimeIdentifier.StartsWith('win'))">
+    <OutputType>WinExe</OutputType>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TarazedCad.UI\TarazedCad.UI.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\samples\*.apxs" Link="samples\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Data the samples load (the KiCad board and its 3D models). -->
+    <None Include="..\..\samples\kicad\**\*" Link="samples\kicad\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Flow samples' stored results (a sample opens showing its flow without running it). -->
+    <None Include="..\..\samples\flow\*.flow" Link="samples\flow\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

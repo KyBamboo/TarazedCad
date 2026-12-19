@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    TarazedCad in the browser: the web host. The .NET side (core, kernel, the desktop's own viewport renderer) runs
+    in a Web Worker; the page hands it a canvas and forwards input. Not in TarazedCad.sln: building it needs the
+    .NET workload "wasm-tools", which the desktop build does not. See ../README.md.
+  -->
+  <PropertyGroup>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <WasmMainJSPath>worker.js</WasmMainJSPath>
+    <!-- Designs and features are written and read as JSON by reflection; a browser build turns that off unless told. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <!-- Only the framework is trimmed. TarazedCad's own assemblies find features and operators by reflection. -->
+    <TrimMode>partial</TrimMode>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The samples folder comes with the page whole (File > Open Sample, and the design the page opens with):
+         a quarter of a megabyte, written into the page's own folders at the start (WebLimits.cs). -->
+    <EmbeddedResource Include="..\..\samples\**\*" LogicalName="samples/%(RecursiveDir)%(Filename)%(Extension)" />
+    <WasmExtraFilesToDeploy Include="index.html;page.js;gpu.js;manifest.webmanifest" />
+    <!-- The page's icons are the program's own (tools/make_icon.py), under the names index.html and the manifest use. -->
+    <WasmExtraFilesToDeploy Include="..\..\assets\icon\tarazedcad.ico" TargetPath="favicon.ico" />
+    <WasmExtraFilesToDeploy Include="..\..\assets\icon\tarazedcad.svg" TargetPath="icon.svg" />
+    <WasmExtraFilesToDeploy Include="..\..\assets\icon\tarazedcad-192.png" TargetPath="icon-192.png" />
+    <WasmExtraFilesToDeploy Include="..\..\assets\icon\tarazedcad-512.png" TargetPath="icon-512.png" />
+    <!-- The user interface's fonts come with the page: a browser shows no font folders. See fonts/LICENSE-DejaVu.txt. -->
+    <EmbeddedResource Include="fonts\DejaVuSans.ttf;fonts\DejaVuSansMono.ttf" LogicalName="font.%(Filename)%(Extension)" />
+    <ProjectReference Include="..\..\src\TarazedCad.UI\TarazedCad.UI.csproj" />
+    <!-- The Flow workspace (water and airflow) is built into the page: a page has no addons folder to load it from.
+         It is registered as the add-on FlowLab.dll would be (WebHost.Addons), so Settings > Features can turn it off. -->
+    <ProjectReference Include="..\..\addons\FlowLab\FlowLab\FlowLab.csproj" />
+  </ItemGroup>
+</Project>

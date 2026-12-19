@@ -1,0 +1,104 @@
+# TarazedCad sample: House - a small house and its drawings (plan, elevations, section)
+# Run:  TarazedCad --script samples/house.apxs        (writes house.pdf / house.dxf in the current folder)
+#       TarazedCad --script samples/house.apxs --gui --workspace drawing      (opens the Drawing workspace)
+# The house is built first (walls, door, windows, roof, chimney); then three sheets are drawn from it: the plan with
+# the front elevation, the other elevations, and a section with a detail of the eave. Everything is ordinary operator
+# calls, so the drawings stay associative: change a parameter (e.g. "param L = 9000 mm") and export again.
+# Dimension points are model coordinates (mm) of corners; placement is automatic unless an offset is given.
+
+# ---- driving parameters -------------------------------------------------
+param L = 8000 mm
+param W = 6000 mm
+param wall_h = 2700 mm
+param wall_t = 250 mm
+param rise = 1800 mm
+param eave = 400 mm
+
+# ---- walls and floor: a box hollowed from the top ------------------------------
+ops.feature.box(length="L", width="W", height="wall_h", name="Walls")
+ops.select.faces(body="Body1", normal="+Z")
+ops.feature.shell(thickness="wall_t", name="Rooms")
+
+# ---- openings: the door and two windows in the front wall, two in the back, one at each end ----
+ops.feature.box(x="-1800 mm", y="-W/2", z="wall_t", length="1000 mm", width="2*wall_t", height="2100 mm", operation="Cut", target_bodies=["Body1"], name="Door Opening")
+ops.feature.box(x="600 mm", y="-W/2", z="1000 mm", length="1400 mm", width="2*wall_t", height="1200 mm", operation="Cut", target_bodies=["Body1"], name="Front Window 1")
+ops.feature.box(x="2700 mm", y="-W/2", z="1000 mm", length="1400 mm", width="2*wall_t", height="1200 mm", operation="Cut", target_bodies=["Body1"], name="Front Window 2")
+ops.feature.box(x="-2000 mm", y="W/2", z="1000 mm", length="1400 mm", width="2*wall_t", height="1200 mm", operation="Cut", target_bodies=["Body1"], name="Back Window 1")
+ops.feature.box(x="2000 mm", y="W/2", z="1000 mm", length="1400 mm", width="2*wall_t", height="1200 mm", operation="Cut", target_bodies=["Body1"], name="Back Window 2")
+ops.feature.box(x="L/2", z="1000 mm", length="2*wall_t", width="1600 mm", height="1200 mm", operation="Cut", target_bodies=["Body1"], name="End Window 1")
+ops.feature.box(x="-L/2", z="1000 mm", length="2*wall_t", width="1600 mm", height="1200 mm", operation="Cut", target_bodies=["Body1"], name="End Window 2")
+
+# ---- roof: a triangle on the YZ plane (the gable), pulled both ways along the house ----
+ops.sketch.create(plane="YZ")
+ops.sketch.line(x1=-(W/2 + eave), y1=wall_h, x2=W/2 + eave, y2=wall_h)
+ops.sketch.line(x1=W/2 + eave, y1=wall_h, x2=0, y2=wall_h + rise)
+ops.sketch.line(x1=0, y1=wall_h + rise, x2=-(W/2 + eave), y2=wall_h)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.extrude(extent="Symmetric", distance="L/2 + eave", operation="NewBody", name="Roof")
+ops.feature.box(x="2400 mm", y="1200 mm", z="wall_h + 600 mm", length="600 mm", width="600 mm", height="1500 mm", operation="NewBody", name="Chimney")
+
+# ---- door leaf, glass, and a step in front of the door ---------------------------
+ops.feature.box(x="-1800 mm", y="-(W/2 - wall_t/2)", z="wall_t", length="1000 mm", width="50 mm", height="2100 mm", operation="NewBody", name="Door")
+ops.feature.box(x="600 mm", y="-(W/2 - wall_t/2)", z="1000 mm", length="1400 mm", width="30 mm", height="1200 mm", operation="NewBody", name="Glass Front 1")
+ops.feature.box(x="2700 mm", y="-(W/2 - wall_t/2)", z="1000 mm", length="1400 mm", width="30 mm", height="1200 mm", operation="NewBody", name="Glass Front 2")
+ops.feature.box(x="-2000 mm", y="W/2 - wall_t/2", z="1000 mm", length="1400 mm", width="30 mm", height="1200 mm", operation="NewBody", name="Glass Back 1")
+ops.feature.box(x="2000 mm", y="W/2 - wall_t/2", z="1000 mm", length="1400 mm", width="30 mm", height="1200 mm", operation="NewBody", name="Glass Back 2")
+ops.feature.box(x="L/2 - wall_t/2", z="1000 mm", length="30 mm", width="1600 mm", height="1200 mm", operation="NewBody", name="Glass End 1")
+ops.feature.box(x="-(L/2 - wall_t/2)", z="1000 mm", length="30 mm", width="1600 mm", height="1200 mm", operation="NewBody", name="Glass End 2")
+ops.feature.box(x="-1800 mm", y="-(W/2 + 400 mm)", length="1600 mm", width="800 mm", height="wall_t", operation="NewBody", name="Step")
+
+# ---- colours ---------------------------------------------------------------
+ops.body.appearance(bodies=["Body1"], material="Paint - Gloss White")
+ops.select.bodies(feature="Roof")
+ops.select.bodies(feature="Chimney", extend=True)
+ops.body.appearance(material="Paint - Gloss Red")
+ops.select.bodies(feature="Door")
+ops.body.appearance(material="Wood - Walnut")
+ops.select.bodies(feature="Glass Front 1")
+ops.select.bodies(feature="Glass Front 2", extend=True)
+ops.select.bodies(feature="Glass Back 1", extend=True)
+ops.select.bodies(feature="Glass Back 2", extend=True)
+ops.select.bodies(feature="Glass End 1", extend=True)
+ops.select.bodies(feature="Glass End 2", extend=True)
+ops.body.appearance(material="Glass - Blue Tint")
+ops.select.bodies(feature="Step")
+ops.body.appearance(material="Ceramic - White Glazed")
+ops.select.none()
+
+# ---- drafting standard and title block ------------------------------------
+ops.drawing.settings(projection="Third", units="Millimeters", decimals=0, tol1=5, tol2=2, angle_tol=0.5)
+ops.drawing.title_block(company="TarazedCad Sample", title="Small house", part_number="HOUSE-01", revision="A", material="Masonry walls, tiled roof", finish="Render, white", drawn_by="TC", date="today")
+
+# ---- sheet 1: front elevation, and the plan as a level section through the windows ----
+ops.drawing.new_sheet(size="AnsiB", orientation="Landscape", name="Plan", title="Small house, plan", part_number="HOUSE-01-1")
+ops.drawing.base_view(sheet="Plan", orientation="front", scale="1:75", position=[120, 82])
+ops.drawing.section_view(parent="Front", point=[0, 0, 1500], orientation="horizontal", side="top", position=[120, 195])
+ops.drawing.projected_view(parent="Front", direction="top-right", position=[335, 200], scale="1:100")
+ops.drawing.dimension(view="Front", kind="horizontal", model_points=[[-4000, -3000, 0], [4000, -3000, 0]])
+ops.drawing.dimension(view="Front", kind="vertical", model_points=[[-4000, -3000, 0], [-4000, -3000, 2700]])
+ops.drawing.dimension(view="Front", kind="horizontal", model_points=[[-2300, -3000, 250], [-1300, -3000, 250]])
+ops.drawing.dimension(view="Front", kind="vertical", model_points=[[-1300, -3000, 250], [-1300, -3000, 2350]])
+ops.drawing.note(sheet="Plan", text="PLAN: SECTION A-A, 1500 ABOVE THE FLOOR", position=[205, 118], leader=[176, 160])
+
+# ---- sheet 2: the other elevations --------------------------------------------
+ops.drawing.new_sheet(size="AnsiB", orientation="Landscape", name="Elevations", title="Small house, elevations", part_number="HOUSE-01-2")
+ops.drawing.base_view(sheet="Elevations", orientation="front", scale="1:50", position=[120, 205], name="South")
+ops.drawing.projected_view(parent="South", direction="right", name="East")
+ops.drawing.base_view(sheet="Elevations", orientation="back", scale="1:50", position=[120, 100], name="North")
+ops.drawing.dimension(view="East", kind="horizontal", model_points=[[4000, -3000, 0], [4000, 3000, 0]])
+ops.drawing.dimension(view="East", kind="vertical", model_points=[[4000, 3000, 0], [4400, 0, 4500]])
+ops.drawing.dimension(view="North", kind="horizontal", model_points=[[-2700, 3000, 1000], [-1300, 3000, 1000]])
+ops.drawing.dimension(view="North", kind="vertical", model_points=[[-2700, 3000, 1000], [-2700, 3000, 2200]])
+
+# ---- sheet 3: a section across the house, and the eave at a larger scale --------------
+ops.drawing.new_sheet(size="AnsiB", orientation="Landscape", name="Section", title="Small house, section", part_number="HOUSE-01-3")
+ops.drawing.base_view(sheet="Section", orientation="front", scale="1:50", position=[115, 195], name="Elevation")
+ops.drawing.section_view(parent="Elevation", point=[600, 0, 1500], orientation="vertical", side="right", position=[320, 195])
+ops.drawing.detail_view(parent="Section B-B", point=[600, -3000, 2700], radius=8, scale="1:10", position=[190, 94])
+ops.drawing.dimension(view="Section B-B", kind="vertical", model_points=[[600, -3000, 0], [600, -3000, 2700]])
+ops.drawing.note(sheet="Section", text="EAVE: SEE DETAIL C", position=[262, 140], leader=[291, 190])
+
+# ---- output -------------------------------------------------------------------
+ops.drawing.export_pdf(file_path="house.pdf")
+ops.drawing.export_dxf(file_path="house.dxf")

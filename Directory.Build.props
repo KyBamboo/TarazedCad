@@ -1,0 +1,32 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CS1591;CA1416</NoWarn>
+    <!-- The app ships with zero NuGet dependencies; apphost only where the SDK carries it. -->
+    <UseAppHost Condition="'$(OS)' != 'Windows_NT' and '$(RuntimeIdentifier)' == ''">false</UseAppHost>
+    <Deterministic>true</Deterministic>
+    <!-- Version-resource fields of TarazedCad.exe and every assembly (Explorer > Properties > Details shows Product and Copyright). -->
+    <Authors>Kyle Tucker</Authors>
+    <Company>Kyle Tucker</Company>
+    <Product>TarazedCad</Product>
+    <Copyright>Copyright &#169; 2026 Kyle Tucker</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The version resource has no author field; this puts it in the assembly metadata (read by Help > About). -->
+    <AssemblyMetadata Include="Author" Value="$(Authors)" />
+    <!-- Where to write to about the program and its copyright (read by Help > About). -->
+    <AssemblyMetadata Include="Contact" Value="Tucker.Kyle@Live.com" />
+    <!-- The author's "buy me a coffee" page: the Welcome dialog's button opens it. Empty = no button. -->
+    <AssemblyMetadata Include="Support" Value="https://buymeacoffee.com/kybamboo" />
+    <!-- The project's page on GitHub: the Welcome dialog's "GitHub" button opens it. Empty = no button. -->
+    <AssemblyMetadata Include="Source" Value="https://github.com/KyBamboo/TarazedCad" />
+    <!-- The author's games page: the Welcome dialog's "Try our games" button opens it. Empty = no button. -->
+    <AssemblyMetadata Include="Games" Value="https://kybamboo.github.io/#games" />
+  </ItemGroup>
+</Project>

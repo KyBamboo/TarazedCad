@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TarazedCad.Rendering</RootNamespace>
+    <AssemblyName>TarazedCad.Render</AssemblyName>
+    <!-- The path tracer is SIMD-heavy; always compile optimised so Debug test runs stay fast. -->
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <!-- GPU tracer: the OpenGL loader and headless (hidden-window / EGL) contexts. -->
+    <ProjectReference Include="..\TarazedCad.Platform\TarazedCad.Platform.csproj" />
+    <InternalsVisibleTo Include="TarazedCad.Render.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Internal\Gpu\PathTrace.comp" LogicalName="TarazedCad.Rendering.Gpu.PathTrace.comp" />
+  </ItemGroup>
+</Project>

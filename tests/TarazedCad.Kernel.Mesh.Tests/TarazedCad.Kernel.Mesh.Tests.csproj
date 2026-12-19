@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TarazedCad.Foundation\TarazedCad.Foundation.csproj" />
+    <ProjectReference Include="..\..\src\TarazedCad.Kernel\TarazedCad.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\TarazedCad.Kernel.Mesh\TarazedCad.Kernel.Mesh.csproj" />
+    <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+  </ItemGroup>
+</Project>

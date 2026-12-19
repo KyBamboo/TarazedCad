@@ -1,0 +1,4 @@
+ops.feature.sphere(diameter="20 mm")
+ops.feature.box(length="5 mm", width="6 mm", height="16 mm", center_x="0.5 mm", operation="Join")
+ops.select.edges(body="Body1", kind="all")
+ops.feature.chamfer(distance="0.8 mm")

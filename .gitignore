@@ -1,0 +1,11 @@
+bin/
+obj/
+native/**/build/
+*.user
+.vs/
+out/
+artifacts/
+
+# Drawings the samples export into the folder they run in
+/*.pdf
+/*.dxf

@@ -1,0 +1,47 @@
+# TarazedCad sample: Enclosure airflow - where a fan's air goes inside an electronics box (the Flow workspace)
+# Run:  TarazedCad --script samples/flow_enclosure.apxs            (add --gui to look at it)
+#
+# THE LESSON: air takes the easy way. Find the parts it never reaches before they get hot.
+#   1. a closed box (4 mm walls) with a fan opening on its left end and five vent slots on its right end, a board on
+#      four standoffs inside, and three parts on the board: a power supply block, a capacitor and a card standing up
+#   2. Pipe Flow from the fan opening (-X) to the vents (+X): the air the fan pushes in at 1 m/s has to leave through
+#      the slots. The vents are one outlet: every opening on that side counts
+#   3. read the section: the jet from the fan runs straight for the slots; behind the power supply and under the board
+#      the air hardly moves. That is where heat would stay. (This study has no heat in it: it shows only where the
+#      air goes, and how fast)
+#   4. the slots are 10 mm wide so that even the Quick grid has three cells across them (a slot narrower than three
+#      cells is refused, and says where)
+#   5. Run works it out in the background. The study is set to Quick, the smallest grid, so its stored
+#      result stays small and a Run is short; pick Coarse or Medium and Run for a closer answer (the notes say how
+#      close). This sample brings its result with it (samples/flow/), worked out
+#      by the same lines, so it opens showing the flow. Move a part or a slot and the study is marked "out of date":
+#      Run again
+#
+# The box stands on the table (z = 0), its middle at x = 0, y = 0.
+
+# ---- the box: a block with a block cut out of it (4 mm walls all round) -------------------------------
+ops.feature.box(length="200 mm", width="140 mm", height="80 mm", name="Case")
+ops.feature.box(length="192 mm", width="132 mm", height="72 mm", z="4 mm", operation="Cut", name="Inside")
+
+# ---- the fan opening (50 mm, left end) and five vent slots (10 x 50 mm, right end) ---------------------
+ops.feature.cylinder(x="-102 mm", z="40 mm", axis="X", diameter="50 mm", height="8 mm", operation="Cut", name="Fan Opening")
+ops.feature.box(x="98 mm", y="-50 mm", z="15 mm", length="10 mm", width="10 mm", height="50 mm", operation="Cut", name="Vent 1")
+ops.feature.box(x="98 mm", y="-25 mm", z="15 mm", length="10 mm", width="10 mm", height="50 mm", operation="Cut", name="Vent 2")
+ops.feature.box(x="98 mm", y="0 mm", z="15 mm", length="10 mm", width="10 mm", height="50 mm", operation="Cut", name="Vent 3")
+ops.feature.box(x="98 mm", y="25 mm", z="15 mm", length="10 mm", width="10 mm", height="50 mm", operation="Cut", name="Vent 4")
+ops.feature.box(x="98 mm", y="50 mm", z="15 mm", length="10 mm", width="10 mm", height="50 mm", operation="Cut", name="Vent 5")
+
+# ---- inside: a board on four standoffs, and three parts on it -------------------------------------------
+ops.feature.cylinder(x="-70 mm", y="-45 mm", z="4 mm", diameter="10 mm", height="16 mm", operation="NewBody", name="Standoff 1")
+ops.feature.cylinder(x="70 mm", y="-45 mm", z="4 mm", diameter="10 mm", height="16 mm", operation="NewBody", name="Standoff 2")
+ops.feature.cylinder(x="-70 mm", y="45 mm", z="4 mm", diameter="10 mm", height="16 mm", operation="NewBody", name="Standoff 3")
+ops.feature.cylinder(x="70 mm", y="45 mm", z="4 mm", diameter="10 mm", height="16 mm", operation="NewBody", name="Standoff 4")
+ops.feature.box(length="160 mm", width="110 mm", height="5 mm", z="20 mm", operation="NewBody", name="Board")
+ops.feature.box(x="-40 mm", y="20 mm", z="25 mm", length="60 mm", width="50 mm", height="30 mm", operation="NewBody", name="Power Supply")
+ops.feature.cylinder(x="30 mm", y="-30 mm", z="25 mm", diameter="25 mm", height="35 mm", operation="NewBody", name="Capacitor")
+ops.feature.box(x="35 mm", y="30 mm", z="25 mm", length="90 mm", width="5 mm", height="40 mm", operation="NewBody", name="Card")
+
+# ---- the study: air in at the fan opening, out through the vents ---------------------------------------
+ops.feature.flow_pipe(inlet_side="MinusX", outlet_side="PlusX", given="Speed", speed=1, fluid="Air", resolution="Quick", name="Fan Air")
+ops.flow.use_stored(study="Fan Air", file="flow/flow_enclosure.flow")
+ops.wm.workspace(name="Flow")

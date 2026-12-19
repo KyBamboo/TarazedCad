@@ -1,0 +1,112 @@
+# TarazedCad sample: Flashlight - a pocket flashlight taken apart along its axis
+# Run:  TarazedCad --script samples/flashlight.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/flashlight.apxs --render flashlight.png --env "Graphite Studio" --tone agx-contrast
+# Nearly everything here is a profile turned round the X axis (the flashlight lies along X): the tube, the head, the
+# tail cap. The grip grooves are one ring copied along the tube by a pattern and cut out. Then the parts become
+# components and explode steps pull them apart: lens and head forward, the cells half out of the back, the tail cap
+# behind them.
+# The explode is presentation only: ops.assembly.explode_reset() closes it up again.
+
+param d = 26 mm
+param tube_l = 80 mm
+param wall = 2 mm
+
+# ---- tube: a rectangle (the wall) turned round the X axis ---------------------
+ops.sketch.create(plane="XY")
+ops.sketch.line(x1=0, y1=d/2 - wall, x2=0, y2=d/2)
+ops.sketch.line(x1=0, y1=d/2, x2=tube_l, y2=d/2)
+ops.sketch.line(x1=tube_l, y1=d/2, x2=tube_l, y2=d/2 - wall)
+ops.sketch.line(x1=tube_l, y1=d/2 - wall, x2=0, y2=d/2 - wall)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.revolve(axis="X", extent="Full", operation="NewBody", name="Tube")
+
+# ---- grip grooves: one ring round the tube, copied along it by a pattern, all cut out of the tube ----
+ops.feature.cylinder(x="14 mm", axis="X", diameter="d + 4 mm", height="2 mm", operation="NewBody", name="Groove")
+ops.feature.cylinder(x="13 mm", axis="X", diameter="d - 1.2 mm", height="4 mm", operation="Cut", target_bodies=["Body2"], name="Groove Depth")
+ops.select.bodies(feature="Groove")
+ops.feature.rectangular_pattern(direction1="X", count1="6", spacing1="5 mm", operation="NewBody", name="Grooves")
+ops.select.item(kind="Body", key="Body1")
+ops.select.bodies(feature="Groove", extend=True)
+ops.select.bodies(feature="Grooves", extend=True)
+ops.feature.combine(operation="Subtract", name="Grip")
+
+# ---- switch: a rubber button on top of the tube ---------------------------------
+ops.feature.cylinder(x="68 mm", z="d/2 - 1 mm", diameter="9 mm", height="3 mm", operation="NewBody", name="Switch")
+
+# ---- head: a flared shell turned round the X axis ---------------------------------
+ops.sketch.create(plane="XY")
+ops.sketch.line(x1=tube_l, y1=d/2 - wall, x2=tube_l, y2=d/2 + 1.5)
+ops.sketch.line(x1=tube_l, y1=d/2 + 1.5, x2=tube_l + 10, y2=d/2 + 1.5)
+ops.sketch.line(x1=tube_l + 10, y1=d/2 + 1.5, x2=tube_l + 19, y2=19)
+ops.sketch.line(x1=tube_l + 19, y1=19, x2=tube_l + 33, y2=19)
+ops.sketch.line(x1=tube_l + 33, y1=19, x2=tube_l + 33, y2=16.5)
+ops.sketch.line(x1=tube_l + 33, y1=16.5, x2=tube_l + 20, y2=16.5)
+ops.sketch.line(x1=tube_l + 20, y1=16.5, x2=tube_l + 12, y2=d/2 - wall)
+ops.sketch.line(x1=tube_l + 12, y1=d/2 - wall, x2=tube_l, y2=d/2 - wall)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.revolve(axis="X", extent="Full", operation="NewBody", name="Head")
+
+# ---- inside the head: reflector (a cone, hollowed by a smaller cone), the lamp, and the lens in front ----
+ops.feature.cone(x="tube_l + 14 mm", axis="X", base_diameter="12 mm", top_diameter="32 mm", height="15 mm", operation="NewBody", name="Reflector")
+ops.feature.cone(x="tube_l + 15.5 mm", axis="X", base_diameter="8 mm", top_diameter="30 mm", height="14 mm", operation="Cut", name="Reflector Bowl")
+ops.feature.cylinder(x="tube_l + 12 mm", axis="X", diameter="6 mm", height="7 mm", operation="NewBody", name="Lamp")
+ops.feature.cylinder(x="tube_l + 30 mm", axis="X", diameter="32 mm", height="2 mm", operation="NewBody", name="Lens")
+
+# ---- two cells: a can with a button on its end, and a copy behind it -----------------
+ops.feature.cylinder(x="3 mm", axis="X", diameter="d - 2*wall - 2 mm", height="36 mm", operation="NewBody", name="Cell")
+ops.feature.cylinder(x="39 mm", axis="X", diameter="7 mm", height="1.5 mm", operation="Join", name="Cell Button")
+ops.select.bodies(feature="Cell")
+ops.feature.rectangular_pattern(direction1="X", count1="2", spacing1="37.5 mm", operation="NewBody", name="Second Cell")
+
+# ---- tail cap: a turned plug with a lug for the lanyard, and the hole through the lug ----
+ops.sketch.create(plane="XY")
+ops.sketch.line(x1=-12, y1=0, x2=-12, y2=d/2 - 2)
+ops.sketch.line(x1=-12, y1=d/2 - 2, x2=-10, y2=d/2 + 1.5)
+ops.sketch.line(x1=-10, y1=d/2 + 1.5, x2=0, y2=d/2 + 1.5)
+ops.sketch.line(x1=0, y1=d/2 + 1.5, x2=0, y2=0)
+ops.sketch.line(x1=0, y1=0, x2=-12, y2=0)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch3", index=0)
+ops.feature.revolve(axis="X", extent="Full", operation="NewBody", name="Tail Cap")
+ops.feature.box(x="-17 mm", z="-2 mm", length="12 mm", width="12 mm", height="4 mm", operation="Join", name="Lanyard Lug")
+ops.feature.cylinder(x="-19 mm", z="-3 mm", diameter="5 mm", height="6 mm", operation="Cut", name="Lanyard Hole")
+
+# ---- appearances -----------------------------------------------------------------
+ops.select.bodies(feature="Tube")
+ops.select.bodies(feature="Head", extend=True)
+ops.select.bodies(feature="Tail Cap", extend=True)
+ops.body.appearance(material="Aluminum - Anodized Red")
+ops.select.bodies(feature="Switch")
+ops.body.appearance(material="Rubber - Black")
+ops.select.bodies(feature="Reflector")
+ops.body.appearance(material="Aluminum - Polished")
+ops.select.bodies(feature="Lamp")
+ops.body.appearance(material="Emissive - Warm White")
+ops.select.bodies(feature="Lens")
+ops.body.appearance(material="Glass - Clear")
+ops.select.bodies(feature="Cell")
+ops.select.bodies(feature="Second Cell", extend=True)
+ops.body.appearance(material="Zinc - Galvanized")
+
+# ---- label (a decal: pure appearance, printed on the side of the tube, clear of the grooves) ----
+ops.select.bodies(feature="Tube")
+ops.body.decal(text="POCKET LIGHT", side="Front", size="3.4 mm", offset_x="20 mm", color="#FFFFFF")
+ops.select.none()
+
+# ---- components ----------------------------------------------------------------------
+ops.component.from_bodies(name="Body", bodies=["Tube", "Switch"])
+ops.component.from_bodies(name="Head", bodies=["Head", "Reflector", "Lamp"])
+ops.component.from_bodies(name="Lens", bodies=["Lens"])
+ops.component.from_bodies(name="Cells", bodies=["Cell", "Second Cell"])
+ops.component.from_bodies(name="Tail Cap", bodies=["Tail Cap"])
+ops.component.ground(component="Body")
+
+# ---- exploded view along the axis (played 0-100 %) ---------------------------------------
+ops.assembly.explode_step(name="Lens off", components=["Lens"], direction="+X", distance="18 mm")
+ops.assembly.explode_step(name="Head off", components=["Head", "Lens"], direction="+X", distance="26 mm")
+ops.assembly.explode_step(name="Tail cap off", components=["Tail Cap"], direction="-X", distance="26 mm")
+ops.assembly.explode_step(name="Cells out", components=["Cells", "Tail Cap"], direction="-X", distance="52 mm")
+ops.assembly.explode(amount="100%")
+ops.history.mark_version(comment="Flashlight built and taken apart by script")

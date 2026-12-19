@@ -1,0 +1,125 @@
+# TarazedCad sample: Swing arm - sheet metal: a wall bracket and an arm that swings on one screw
+# Run:  TarazedCad --script samples/swing_arm.apxs            (add --gui to look at it)
+#       TarazedCad --script samples/swing_arm.apxs --exec "ops.assembly.drive_joint(joint='Pivot', value='90 deg')" --screenshot up.png
+#
+# THE LESSON: two folded parts that turn on a screw. The order of work is always the same:
+#   1. fold each part (Flange for the first plate, Edge Flange for the walls)
+#   2. drill the SAME hole through both parts where the screw goes: one line through both is one axis
+#   3. lay each part flat (Flat Pattern) while it is still a plain body
+#   4. put the screw, washer and nut in the hole (Insert > Hardware, picked on the hole's wall)
+#   5. make each part a component, ground the one that stays put, and join the other to it with a Revolute joint
+#      whose axis is taken from the hole
+#   6. give the joint limits, and drive it to see that nothing collides
+# The flat patterns need the exact kernel (they are read from exact faces); the folded parts build on any.
+#
+# The bracket lies on the wall it is screwed to (the wall is the plane z = 0). The arm is a channel that sits between
+# the bracket's two ears. At 0 degrees it lies along the wall; at 90 it stands straight out.
+
+# ---- driving parameters: change one and everything that names it follows ----------------
+# (the two outlines below are drawn with plain numbers: 60 x 40 for the bracket, 134 x 35 for the arm)
+# how far the bracket's ears stand off the wall
+param ear = 50 mm
+# the pivot screw's height off the wall
+param pivot_h = 30 mm
+# depth of the arm's channel walls
+param arm_wall = 24 mm
+# a clearance hole for an M5 screw
+param screw = 5.5 mm
+# holes for a 4 mm locking pin
+param pin = 4.2 mm
+
+# ---- the rule: thickness, inside bend radius and K-factor for every part of this design -----------
+ops.sheet.rule(name="Steel 2 mm", thickness="2 mm", bend_radius="2 mm", k_factor="0.44")
+
+# ==== PART 1: the bracket ==================================================================
+# Its base plate, flat on the wall. The plate is as wide as the gap plus the two ears' thickness, because the ears
+# will be folded with "Material Inside": their OUTSIDE faces stay on the plate's old edges.
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=60, y2=40)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch1", index=0)
+ops.feature.sheet_flange(rule="Steel 2 mm", name="Bracket Base")
+# a name the later lines can use
+ops.body.rename(body="Body1", name="Bracket")
+# The two ears: one Edge Flange on both long edges. The edges are picked on the TOP face (z = 2), so the ears turn up.
+# Height is measured to the outside corner ("Outer"), so the ears reach exactly 50 mm off the wall.
+ops.select.edges(body="Bracket", kind="X", near="30, 0, 2")
+ops.select.edges(body="Bracket", kind="X", near="30, 40, 2", extend=True)
+ops.feature.sheet_edge_flange(height="ear", name="Ears")
+# The pivot hole: ONE cut along Y through both ears, so the two holes are on one line.
+ops.feature.cylinder(x="30 mm", y="-1 mm", z="pivot_h", axis="Y", diameter="screw", height="42 mm", operation="Cut", target_bodies=["Bracket"], name="Pivot Holes")
+# Two more pairs of holes 14 mm from the pivot, for a locking pin: one pair level with the pivot (arm down, 0 degrees)
+# and one pair above it (arm out, 90 degrees). The arm gets one pair at the same 14 mm.
+ops.feature.cylinder(x="44 mm", y="-1 mm", z="pivot_h", axis="Y", diameter="pin", height="42 mm", operation="Cut", target_bodies=["Bracket"], name="Lock Holes Down")
+ops.feature.cylinder(x="30 mm", y="-1 mm", z="pivot_h + 14 mm", axis="Y", diameter="pin", height="42 mm", operation="Cut", target_bodies=["Bracket"], name="Lock Holes Out")
+# Two holes through the base for the screws into the wall.
+ops.feature.cylinder(x="12 mm", y="20 mm", z="-1 mm", diameter="screw", height="4 mm", operation="Cut", target_bodies=["Bracket"], name="Wall Hole 1")
+ops.feature.cylinder(x="48 mm", y="20 mm", z="-1 mm", diameter="screw", height="4 mm", operation="Cut", target_bodies=["Bracket"], name="Wall Hole 2")
+
+# ==== PART 2: the arm =========================================================================
+# It is modelled where it is easy, flat at the origin, and moved into place afterwards. A channel: a web 35 wide
+# (the gap less 1 mm, half a millimetre of play at each ear) and two walls folded DOWN (flip) along its long edges.
+ops.sketch.create(plane="XY")
+ops.sketch.rectangle(x1=0, y1=0, x2=134, y2=35)
+ops.sketch.finish()
+ops.select.item(kind="Profile", key="Sketch2", index=0)
+ops.feature.sheet_flange(rule="Steel 2 mm", name="Arm Web")
+ops.body.rename(body="Body2", name="Arm")
+ops.select.edges(body="Arm", kind="X", near="67, 0, 2")
+ops.select.edges(body="Arm", kind="X", near="67, 35, 2", extend=True)
+ops.feature.sheet_edge_flange(height="arm_wall", flip=True, name="Arm Walls")
+# The arm's pivot hole, 14 mm from its end and half way down its walls (12 below the web's top face at z = 2), and
+# its locking hole 14 mm further along. One cut through both walls each.
+ops.feature.cylinder(x="14 mm", y="-1 mm", z="-10 mm", axis="Y", diameter="screw", height="37 mm", operation="Cut", target_bodies=["Arm"], name="Arm Pivot Holes")
+ops.feature.cylinder(x="28 mm", y="-1 mm", z="-10 mm", axis="Y", diameter="pin", height="37 mm", operation="Cut", target_bodies=["Arm"], name="Arm Lock Holes")
+# Into place: the arm's pivot hole (14, -10) onto the bracket's (30, pivot_h), and half a millimetre off the ear.
+ops.select.item(kind="Body", key="Arm")
+ops.feature.move(dx="16 mm", dy="2.5 mm", dz="pivot_h + 10 mm", name="Arm Into Place")
+
+ops.body.appearance(bodies=["Bracket"], material="Steel - Stainless Brushed")
+ops.body.appearance(bodies=["Arm"], material="Paint - Satin Blue")
+
+# ==== the flat patterns: what to cut, before anything is assembled ==================================
+# Flat Pattern lays each blank beside its part, in the plane of the part's first plate and clear of everything that
+# is already there (a second blank goes on past the first: they are never stacked). Here each is then moved to the
+# front and down onto the floor, side by side; its bend lines go with it (green long dashes fold up, red short
+# dashes fold down, seen from the top face).
+ops.select.item(kind="Body", key="Bracket")
+ops.feature.sheet_flat_pattern(name="Bracket Flat Pattern")
+ops.select.item(kind="Body", key="Bracket flat")
+ops.feature.move(dx="-163.3 mm", dy="-163 mm", name="Bracket Blank Aside")
+ops.select.item(kind="Body", key="Arm")
+ops.feature.sheet_flat_pattern(name="Arm Flat Pattern")
+ops.select.item(kind="Body", key="Arm flat")
+ops.feature.move(dx="-78.4 mm", dy="-108.5 mm", dz="-pivot_h - 10 mm", name="Arm Blank Aside")
+ops.select.none()
+# Each blank in its part's colour, so it is plain which is which.
+ops.body.appearance(bodies=["Bracket flat"], material="Steel - Stainless Brushed")
+ops.body.appearance(bodies=["Arm flat"], material="Paint - Satin Blue")
+ops.sheet.flat_report(feature="Bracket Flat Pattern")
+ops.sheet.flat_report(feature="Arm Flat Pattern")
+ops.export.flat_pattern(feature="Arm Flat Pattern", file_path="out/swing_arm/arm_flat.dxf")
+
+# ==== the screw: real hardware, placed on the hole it goes through ===================================
+# Pick the WALL of the hole (in the program: click inside the hole) and insert the part: it seats itself on the
+# hole's axis. An M5 x 50 socket head screw from the outside of one ear, through both arm walls, out of the other
+# ear; there a washer and a nut. (40 mm of bracket + 1 washer + 4.7 nut: a 50 mm screw shows a few threads.)
+ops.select.faces(body="Bracket", normal="cylinder", near="30, 1, 30")
+ops.insert.hardware(part="shcs_iso4762", size="M5", length="50 mm", flip=True, name="Pivot Screw")
+ops.select.faces(body="Bracket", normal="cylinder", near="30, 39, 30")
+ops.insert.hardware(part="washer_iso7089", size="M5", name="Washer")
+ops.select.faces(body="Bracket", normal="cylinder", near="30, 39, 30")
+ops.insert.hardware(part="nut_iso4032", size="M5", elevation="1 mm", name="Nut")
+ops.select.none()
+
+# ==== components and the joint ==========================================================================
+# A joint is between two COMPONENTS, so each part becomes one. The bracket is grounded (it is on the wall).
+ops.component.from_bodies(name="Bracket", bodies=["Bracket"])
+ops.component.from_bodies(name="Arm", bodies=["Arm"])
+ops.component.ground(component="Bracket")
+# The Revolute joint. Its axis is the bracket's pivot hole ("cylinder near x y z" finds that hole's wall; in the
+# program you click the hole). "As built" keeps both parts where they are: the hole gives the axis only.
+# Limits: at -8 degrees the arm's tip would meet the wall; 95 is just past square. "flip" makes plus mean up.
+ops.assembly.joint(name="Pivot", type="Revolute", component1="Arm", component2="Bracket", origin2="body Bracket cylinder near 30 1 30 flip", as_built=True, min="-8 deg", max="95 deg", rotation="35 deg")
+# Try: ops.assembly.drive_joint(joint="Pivot", value="90 deg")   then   ops.inspect.interference()
+ops.history.mark_version(comment="Swing arm: bracket, channel arm, pivot screw, revolute joint, two flat patterns")

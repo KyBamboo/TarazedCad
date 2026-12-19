@@ -1,0 +1,31 @@
+# TarazedCad sample: Pipe flow - water through a bent passage in a manifold block (the Flow workspace)
+# Run:  TarazedCad --script samples/flow_pipe.apxs            (add --gui to look at it)
+#
+# THE LESSON: how much pressure a passage costs, and where the water goes fast or stalls.
+#   1. the passage is a Route Pipe CUT through a block: a 12 mm bore with six bends, through two planes
+#   2. Pipe Flow puts water in at the opening on the block's left face (-X) and lets it out at the right (+X).
+#      Picked in the window, an opening is its rim or the face it is in; a script names the side of the block
+#   3. 0.04 m/s in a 12 mm bore is about Reynolds 480: smooth (laminar) flow, which this grid works out well
+#      (it gives how well in the study's notes)
+#   4. Run works it out in the background. The study is set to Quick, the smallest grid, so its stored
+#      result stays small and a Run is short; pick Coarse or Medium and Run for a closer answer (the notes say how
+#      close). This sample brings its result with it (samples/flow/), worked
+#      out by the same lines, so it opens showing the flow. Change the block, the passage or the speed and the
+#      study is marked "out of date": Run again
+#   5. read the panel under the view: the pressure drop is what the passage costs (pump or head), the flow rate is
+#      what goes through; the section shows the water hugging the outside of each bend and slow behind the inside
+#
+# The block stands on the table (z = 0), its middle at x = 0, y = 0.
+
+# ---- driving parameters ----------------------------------------------------------------------------
+param bore = 12 mm
+
+# ---- the manifold block, and the passage cut through it --------------------------------------------
+ops.feature.box(length="150 mm", width="70 mm", height="70 mm", name="Block")
+# (the points run past the block's faces at x = -75 and x = 75, so the passage opens on both)
+ops.feature.route_pipe(points="-80 -15 20\n-30 -15 20\n-30 -15 50\n-30 15 50\n30 15 50\n30 15 20\n80 15 20", operation="Cut", section="Round", size="bore", keep_girth=True, bend_radius="12 mm", name="Passage")
+
+# ---- the study: water in at the left, out at the right ----------------------------------------------
+ops.feature.flow_pipe(inlet_side="MinusX", outlet_side="PlusX", given="Speed", speed=0.04, resolution="Quick", name="Water Flow")
+ops.flow.use_stored(study="Water Flow", file="flow/flow_pipe.flow")
+ops.wm.workspace(name="Flow")

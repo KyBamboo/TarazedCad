@@ -1,0 +1,76 @@
+# Builds TarazedCad and runs every test, on Linux and on Windows, with the .NET 8 SDK and nothing else.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  build:
+    name: ${{ matrix.os }} · build and tests
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: What the tests and the shader check need (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglfw3 fonts-dejavu-core glslang-tools
+
+      - name: Build
+        run: dotnet build TarazedCad.sln -c Release
+
+      - name: Tests
+        run: |
+          failed=""
+          for t in tests/*/; do
+            name=$(basename "$t")
+            [ "$name" = "TarazedCad.Testing" ] && continue
+            [ -f "$t$name.csproj" ] || continue
+            echo "::group::$name"
+            if ! dotnet "$t/bin/Release/net8.0/$name.dll"; then failed="$failed $name"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error title=Tests failed::$failed"; exit 1; fi
+
+      - name: Shaders
+        if: runner.os == 'Linux'
+        run: python3 tools/check_shaders.py
+
+  web:
+    name: The browser version compiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: The WebAssembly build tools
+        run: dotnet workload install wasm-tools
+      - name: Build
+        run: dotnet build web/TarazedCad.Web -c Release

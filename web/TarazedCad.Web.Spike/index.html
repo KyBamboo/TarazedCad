@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Tarazed kernel in the browser: spike</title></head>
+<body style="font-family:monospace;background:#fff;color:#111">
+<h3>Tarazed kernel in WebAssembly (spike)</h3>
+<pre id="out">starting...
+</pre>
+<script type="module">
+// Shows what the program prints, and posts it to /report when it is done (web/serve.py keeps it in a file).
+const out = document.getElementById('out');
+const log = console.log.bind(console);
+console.log = (...a) => { out.textContent += a.join(' ') + '\n'; log(...a); };
+const t0 = performance.now();
+const { dotnet } = await import('./_framework/dotnet.js');
+await dotnet.withDiagnosticTracing(false).create();
+console.log('runtime loaded in ' + ((performance.now() - t0) / 1000).toFixed(2) + 's');
+await dotnet.run();
+console.log('SPIKE DONE');
+try { await fetch('/report', { method: 'POST', body: out.textContent }); } catch { }
+</script></body></html>

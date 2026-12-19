@@ -1,0 +1,71 @@
+# TarazedCad sample: Board case - built on a KiCad board's live references
+# Run from the repository root:  TarazedCad --script samples/board_case.apxs
+#
+# The board (samples/kicad/demo_board.kicad_pcb, KiCad 9: a small microcontroller board) is inserted directly: board
+# body with its holes, a component per footprint (stand-in STEP models for the power jack, the USB socket and the
+# serial port from samples/kicad/3dmodels, placeholder boxes for parts whose KiCad library models are not installed),
+# and named references. The standoffs, screw holes and connector openings below are placed on those references, so
+# after editing the board in KiCad, right-click the board component > Update from File (or run
+# ops.insert.kicad_resync()) and they follow the moved parts.
+
+# ---- the board: centred on the origin, bottom face at Z = 0, top at Z = 1.6 ----------------------
+ops.insert.kicad(file_path="kicad/demo_board.kicad_pcb")
+# Flat boxes for the ICs whose KiCad library models are not installed here (KiCad's automatic height is tall).
+ops.timeline.set_property(feature="demo_board", property="placeholder_height", value="1.5 mm")
+
+# ---- driving parameters ---------------------------------------------------------------------------
+# board outline size, X and Y
+param board_l = 100 mm
+param board_w = 70 mm
+# board edge to inner wall: the faces of the jack, the USB socket and the serial port sit against the wall
+param gap = 1 mm
+param wall = 2.5 mm
+# inner floor to board bottom, and board top to the underside of the lid
+param standoff = 6 mm
+param headroom = 14 mm
+param corner = 6 mm
+
+# ---- case: open box around the board ------------------------------------------------------------
+ops.feature.construction_plane(mode="Offset", reference="XY", distance="-(standoff + wall)", name="Case Base")
+ops.select.item(kind="ConstructionPlane", key="Case Base")
+ops.feature.box(length="board_l + 2*(gap + wall)", width="board_w + 2*(gap + wall)", height="wall + standoff + 1.6 mm + headroom", name="Case")
+ops.select.edges(body="Body1", kind="Z")
+ops.feature.fillet(radius="corner", name="Corner Rounds")
+ops.select.faces(body="Body1", normal="+Z")
+ops.feature.shell(thickness="wall", name="Hollow")
+
+# ---- lid with an opening over the programming header J4 ---------------------------------------------
+ops.feature.construction_plane(mode="Offset", reference="XY", distance="1.6 mm + headroom", name="Lid Plane")
+ops.select.item(kind="ConstructionPlane", key="Lid Plane")
+ops.feature.box(length="board_l + 2*(gap + wall)", width="board_w + 2*(gap + wall)", height="wall", operation="NewBody", name="Lid")
+ops.select.edges(body="Body2", kind="Z")
+ops.feature.fillet(radius="corner", name="Lid Corners")
+# J4's sketch sits on top of the header's body with its outline as a profile: cut it through the lid.
+ops.select.item(kind="Profile", key="J4", index=0)
+ops.feature.extrude(distance="headroom + wall", start_offset="1 mm", operation="Cut", name="J4 Opening")
+
+# ---- mounting: M3 standoffs from the board's mounting holes down to the floor, screw holes through it --
+ops.select.item(kind="SketchPoint", key="H1", index=1)
+ops.select.item(kind="SketchPoint", key="H2", index=1, extend=True)
+ops.select.item(kind="SketchPoint", key="H3", index=1, extend=True)
+ops.select.item(kind="SketchPoint", key="H4", index=1, extend=True)
+ops.insert.hardware(part="standoff_ff", size="M3", length="standoff", name="Standoffs")
+ops.feature.hole(point_sketch="Mounting Holes", diameter="3.4 mm", extent="ThroughAll", flip=True, target_bodies=["Body1"], name="Floor Screw Holes")
+
+# ---- connector openings, placed by the connectors' own references -----------------------------------
+# J1 (power jack) and J2 (USB socket): each connector's sketch lies on its outer face with the face's outline as a
+# profile; pulled outwards through the wall it makes an opening of the connector's own size.
+ops.select.item(kind="Profile", key="J1", index=0)
+ops.feature.extrude(distance="wall + 1 mm", operation="Cut", name="J1 Power")
+ops.select.item(kind="Profile", key="J2", index=0)
+ops.feature.extrude(distance="wall + 1 mm", operation="Cut", name="J2 USB")
+# J3 (serial port): a face plus the connector's axis centres a standard cutout on it; cut one wall deep (Through All
+# would also cut the opposite wall of the box). A DE-9 rear-mount cutout: the D opening plus the jackscrew holes.
+ops.select.faces(body="Body1", normal="+Y")
+ops.select.item(kind="ConstructionAxis", key="J3", extend=True)
+ops.feature.panel_cutout(type="DSub", shell="E", mount="Rear", through_all=False, depth="wall + 0.5 mm", name="J3 Serial")
+
+# ---- appearances ---------------------------------------------------------------------------------
+ops.body.appearance(bodies=["Body1"], material="ABS - Grey")
+ops.body.appearance(bodies=["Body2"], material="Glass - Smoke")
+ops.history.mark_version(comment="Case built on demo_board.kicad_pcb references")
