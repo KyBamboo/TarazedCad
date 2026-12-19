@@ -125,6 +125,12 @@ public sealed class FeatureEditSession
         doc.NextModelParam = restored.NextModelParam;
         doc.NameCounters = restored.NameCounters;
         doc.Bodies = restored.Bodies;
+        // Sheet metal rules are not put back by a Cancel (a rule changed in the browser while a dialog is open is
+        // the user's and stays). But the starting rules a sheet tool gave a design that had none, the moment it was
+        // started, go again with the cancelled tool if nobody touched them: the document is as it was.
+        if (restored.SheetMetalRules.Count == 0 && doc.SheetMetalRules.Count > 0
+            && Json.Serialize(doc.SheetMetalRules, compact: true) == Json.Serialize(Sheet.SheetMetalRule.Defaults(), compact: true))
+            doc.SheetMetalRules.Clear();
         _session.Recompute();
     }
 }

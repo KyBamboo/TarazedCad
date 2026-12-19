@@ -294,10 +294,10 @@ public static class PolyhedronTests
         // Typed: its own from now on, and the note no longer speaks of it.
         f.Depth = "2 mm";
         Assert.True(!f.PointDepthFollows); f.PointSize = "4 mm"; Assert.Equal("2 mm", f.Depth.Text);
-        Assert.Equal("Dodecahedron: 12 faces.", f.DialogNote);
+        Assert.Equal("Dodecahedron: 12 faces. A Regular Solid has 4, 6, 8, 12 or 20 faces.", f.DialogNote);
         // The other choices do not speak of a depth.
         f = new PolyhedronFeature { Points = PolyhedronPoints.Rounded };
-        Assert.Equal("Dodecahedron: 12 faces.", f.DialogNote);
+        Assert.Equal("Dodecahedron: 12 faces. A Regular Solid has 4, 6, 8, 12 or 20 faces.", f.DialogNote);
     }
 
     private static PolyhedronFeature Made(CadSession s, Dictionary<string, object?> with)
@@ -430,19 +430,155 @@ public static class PolyhedronTests
     });
 
     [Test]
-    public static void ChangingTheCountKeepsTheShapeWhereItCan()
+public static void AScriptsCountAloneIsStillThatCountsUsualShape()
     {
+        // The properties themselves, as a script and a saved design set them: nothing here has changed, so what was
+        // written before gives the body it gave before.
         var f = new PolyhedronFeature();
         f.Faces = 8; Assert.Equal("Octahedron", f.Shape);          // the dodecahedron has no 8: the usual shape of 8
         f.Shape = "Prism"; f.Faces = 9; Assert.Equal("Prism", f.Shape);       // a prism stays a prism
         f.Faces = 4; Assert.Equal("Tetrahedron", f.Shape);          // no prism of 4
-        Assert.True(f.ChoicesFor(nameof(PolyhedronFeature.Shape))!.SequenceEqual(new[] { "Tetrahedron", "Pyramid" }));
         // What Size can measure is what the shape has.
         Assert.True(f.ChoicesFor(nameof(PolyhedronFeature.SizeIs))!.SequenceEqual(new[] { "Across Points", "Across Flats", "Edge Length" }));
         f.Faces = 7; Assert.True(f.ChoicesFor(nameof(PolyhedronFeature.SizeIs))!.SequenceEqual(new[] { "Across Points" }), "a hexagonal pyramid: across the points only");
-        Assert.Equal("Hexagonal Pyramid: 7 faces.", f.DialogNote);
-        f.Faces = 9; f.Shape = "Prism"; Assert.Equal("7-Sided Prism: 9 faces.", f.DialogNote);
+        Assert.Equal("Hexagonal Pyramid: 7 faces. A Pyramid has 4 to 30 faces.", f.DialogNote);
+        f.Faces = 9; f.Shape = "Prism"; Assert.Equal("7-Sided Prism: 9 faces. A Prism has 5 to 30 faces.", f.DialogNote);
     }
+
+    [Test]
+    public static void AtTheDialogTheShapeLeadsAndFacesStepsThroughItsCounts()
+    {
+        // (v185: Shape listed only what the count had, and moving Faces went to the count's usual shape, mostly a
+        // Pyramid. Now Shape lists everything on its own and Faces goes only through the counts that shape has.)
+        var f = new PolyhedronFeature();
+        string[] list = { "Regular Solid", "Pyramid", "Prism", "Bipyramid", "Trapezohedron", "Antiprism", "Truncated Tetrahedron", "Rhombic Dodecahedron",
+            "Truncated Octahedron", "Cuboctahedron", "Truncated Cube", "Deltoidal Icositetrahedron", "Tetrakis Cube", "Rhombicuboctahedron", "Rhombic Triacontahedron" };
+        Assert.True(f.ChoicesFor(nameof(PolyhedronFeature.Shape))!.SequenceEqual(list), string.Join(", ", f.ChoicesFor(nameof(PolyhedronFeature.Shape))!));
+        // Whatever the count is, the list is the same.
+        f.Faces = 7;
+        Assert.True(f.ChoicesFor(nameof(PolyhedronFeature.Shape))!.SequenceEqual(list), "the list does not depend on the count");
+
+        // The counts each entry has.
+        string Counts(string shape) => string.Join(" ", Polyhedra.CountsOf(shape));
+        Assert.Equal("4 6 8 12 20", Counts("Regular Solid"));
+        Assert.Equal(string.Join(" ", Enumerable.Range(4, 27)), Counts("Pyramid"));
+        Assert.Equal(string.Join(" ", Enumerable.Range(5, 26)), Counts("Prism"));
+        Assert.Equal(string.Join(" ", Enumerable.Range(3, 13).Select(n => 2 * n)), Counts("Bipyramid"));
+        Assert.Equal(Counts("Bipyramid"), Counts("Trapezohedron"));
+        Assert.Equal(string.Join(" ", Enumerable.Range(4, 12).Select(n => 2 * n)), Counts("Antiprism"));
+        Assert.Equal("14", Counts("Cuboctahedron")); Assert.Equal("30", Counts("Rhombic Triacontahedron")); Assert.Equal("8", Counts("Truncated Tetrahedron"));
+        // Nothing there was is lost, and nothing is offered that cannot be made: every pair of a listed shape and one
+        // of its counts is a shape as before, and together they are every shape of every count.
+        var pairs = new HashSet<(int, string)>();
+        foreach (var shape in list)
+            foreach (int n in Polyhedra.CountsOf(shape))
+            {
+                string kept = Polyhedra.Kept(shape, n);
+                Assert.True(Polyhedra.Offered(n).Contains(kept), $"{shape} with {n} faces is {kept}, which {n} faces has");
+                Assert.Equal(n, Polyhedra.Make(n, kept).Faces.Length, $"{kept}: {n} faces");
+                Assert.Equal(shape, Polyhedra.Listed(kept));
+                pairs.Add((n, kept));
+            }
+        int all = Enumerable.Range(Polyhedra.FewestFaces, Polyhedra.MostFaces - Polyhedra.FewestFaces + 1).Sum(n => Polyhedra.Offered(n).Count);
+        Assert.Equal(all, pairs.Count, "every shape of every count is reached from the list");
+
+        // A new Polyhedron is a Dodecahedron: Regular Solid in the list, and Faces steps 4, 6, 8, 12, 20.
+        f = new PolyhedronFeature();
+        Assert.Equal("Regular Solid", f.DialogShown(nameof(PolyhedronFeature.Shape)));
+        Assert.False(f.DialogLocked(nameof(PolyhedronFeature.Faces)));
+        Assert.Equal("Dodecahedron: 12 faces. A Regular Solid has 4, 6, 8, 12 or 20 faces.", f.DialogNote);
+        void Faces(int wanted, bool typed = false) => Assert.True(f.DialogSet(nameof(PolyhedronFeature.Faces), (double)wanted, typed));
+        // Dragged upward from 12 and back down to 4: each count on the way lands on one the shape has.
+        var seen = new List<int>();
+        for (int n = 12; n <= 30; n++) { Faces(n); seen.Add(f.Faces); Assert.Equal("Regular Solid", f.DialogShown(nameof(PolyhedronFeature.Shape)), $"at {n}: still a regular solid"); }
+        for (int n = 30; n >= 4; n--) { Faces(n); seen.Add(f.Faces); Assert.Equal(Polyhedra.RegularOf(f.Faces), f.Shape); }
+        Assert.Equal("12 20 12 8 6 4", string.Join(" ", seen.Where((n, i) => i == 0 || seen[i - 1] != n)), "the counts the drag went through");
+        Assert.Equal("Tetrahedron", f.Shape);
+        Assert.True(f.DialogNote!.StartsWith("Tetrahedron: 4 faces.") && !f.DialogNote.Contains("nearest"), "a drag skips counts without a word: " + f.DialogNote);
+
+        // Shape picked: Prism. Faces stays where the prism has it, else goes to the nearest it has, and says so.
+        Assert.True(f.DialogSet(nameof(PolyhedronFeature.Shape), "Prism", false));
+        Assert.True(f.Shape == "Prism" && f.Faces == 5, $"no prism of 4: {f.Shape} {f.Faces}");
+        Assert.Equal("Triangular Prism: 5 faces. A Prism has 5 to 30 faces. There is no Prism with 4 faces (5 to 30): 5 is the nearest.", f.DialogNote);
+        // Stepped through its counts: every one from 5 to 30, and it stays a prism (v185 went to a pyramid).
+        for (int n = 5; n <= 30; n++) { Faces(n); Assert.True(f.Shape == "Prism" && f.Faces == n, $"a prism of {n}: {f.Shape} {f.Faces}"); }
+        Assert.Equal("28-Sided Prism: 30 faces. A Prism has 5 to 30 faces.", f.DialogNote);
+        // A count typed that it has not: the nearest, said in the note.
+        Faces(4, typed: true);
+        Assert.True(f.Shape == "Prism" && f.Faces == 5);
+        Assert.True(f.DialogNote!.EndsWith("There is no Prism with 4 faces (5 to 30): 5 is the nearest."), f.DialogNote);
+        Faces(9, typed: true);
+        Assert.Equal("7-Sided Prism: 9 faces. A Prism has 5 to 30 faces.", f.DialogNote);
+
+        // A shape with even counts only: odd ones are skipped (of two equally near, the larger).
+        Assert.True(f.DialogSet(nameof(PolyhedronFeature.Shape), "Antiprism", false));
+        Assert.True(f.Shape == "Antiprism" && f.Faces == 10, $"9 lies between 8 and 10: {f.Faces}");
+        Assert.True(f.DialogNote!.EndsWith("There is no Antiprism with 9 faces (8, 10, 12 … 30): 10 is the nearest."), f.DialogNote);
+        seen.Clear();
+        for (int n = 4; n <= 30; n++) { Faces(n); seen.Add(f.Faces); Assert.Equal("Antiprism", f.Shape); }
+        Assert.Equal(string.Join(" ", Enumerable.Range(4, 12).Select(n => 2 * n)), string.Join(" ", seen.Distinct()), "an antiprism's counts");
+        Faces(7, typed: true);
+        Assert.True(f.Faces == 8 && f.DialogNote!.EndsWith("There is no Antiprism with 7 faces (8, 10, 12 … 30): 8 is the nearest."), f.DialogNote);
+
+        // A solid with one count: it shows the count, which cannot be changed.
+        Assert.True(f.DialogSet(nameof(PolyhedronFeature.Shape), "Cuboctahedron", false));
+        Assert.True(f.Shape == "Cuboctahedron" && f.Faces == 14);
+        Assert.True(f.DialogLocked(nameof(PolyhedronFeature.Faces)), "a Cuboctahedron's Faces is 14 and locked");
+        Assert.Equal("Cuboctahedron: 14 faces. A Cuboctahedron has 14 faces, not 8.", f.DialogNote);
+        Faces(20, typed: true);
+        Assert.True(f.Shape == "Cuboctahedron" && f.Faces == 14, "nothing moves it");
+        // Back to a family: 14 is a count the pyramid has, so it stays.
+        Assert.True(f.DialogSet(nameof(PolyhedronFeature.Shape), "Pyramid", false));
+        Assert.True(f.Shape == "Pyramid" && f.Faces == 14 && !f.DialogLocked(nameof(PolyhedronFeature.Faces)));
+        Assert.Equal("13-Sided Pyramid: 14 faces. A Pyramid has 4 to 30 faces.", f.DialogNote);
+        // Regular Solid from 14: 12 is the nearest.
+        Assert.True(f.DialogSet(nameof(PolyhedronFeature.Shape), "Regular Solid", false));
+        Assert.True(f.Shape == "Dodecahedron" && f.Faces == 12, $"{f.Shape} {f.Faces}");
+        // The other inputs are set as ever (the dialog asks, the feature says no).
+        Assert.False(f.DialogSet(nameof(PolyhedronFeature.Stretch), 2.0, true));
+        Assert.True(!f.DialogLocked(nameof(PolyhedronFeature.Shape)) && f.DialogShown(nameof(PolyhedronFeature.SizeIs)) == null);
+    }
+
+    [Test]
+    public static void ADesignFromBeforeTheShapeLedOpensAsTheSameBodies() => Kernels.ForEach((s, name) =>
+    {
+        if (!Exact(s.Kernel)) return;
+        // Saved by main's build with the Polyhedron as v185 had it, from this script: counts alone (10 and 6 and
+        // 20: the usual shapes), and counts with a shape (a prism of 9, a Cuboctahedron, a stretched antiprism of 8).
+        (int Faces, string? Shape, string Was, string More)[] made =
+        {
+            (10, null, "Trapezohedron", ""), (9, "Prism", "Prism", ""), (14, "Cuboctahedron", "Cuboctahedron", ""), (6, null, "Cube", ""),
+            (8, "Antiprism", "Antiprism", ", stretch=1.5"), (20, null, "Icosahedron", ", points=\"Flat\", point_size=\"1.5 mm\""),
+        };
+        s.Open(Path.Combine(AppContext.BaseDirectory, "Data", "polyhedron_v185.apx"));
+        var opened = s.Doc.Features.OfType<PolyhedronFeature>().ToList();
+        Assert.Equal(made.Length, opened.Count);
+        Assert.True(s.Doc.Features.All(f => f.Health == FeatureHealth.Ok), string.Join(" | ", s.Doc.Features.Select(f => f.HealthMessage)));
+        for (int i = 0; i < made.Length; i++) Assert.True(opened[i].Faces == made[i].Faces && opened[i].Shape == made[i].Was, $"{opened[i].Name}: {opened[i].Shape} of {opened[i].Faces}, was {made[i].Was} of {made[i].Faces}");
+        var was = s.State.Bodies.Select(b => (Volume: s.Kernel.MassProperties(b.Shape!).Volume, Faces: s.Kernel.FaceCount(b.Shape!), Box: s.Kernel.Bounds(b.Shape!))).ToList();
+        Assert.True(was.Select(b => b.Faces).SequenceEqual(new[] { 10, 9, 14, 6, 8, 32 }), string.Join(" ", was.Select(b => b.Faces)));
+        // The same script today gives the same bodies.
+        s.New();
+        var script = string.Join("\n", made.Select((m, i) => $"ops.feature.polyhedron(faces={m.Faces}{(m.Shape == null ? "" : $", shape=\"{m.Shape}\"")}, size=\"26 mm\", x=\"{40 * i} mm\"{m.More})")) + "\n";
+        var output = new TarazedCad.Core.Scripting.ConsoleInterpreter(s).ExecuteScript(script);
+        Assert.False(output.Contains("Error"), output);
+        Assert.Equal(made.Length, s.State.Bodies.Count);
+        for (int i = 0; i < made.Length; i++)
+        {
+            var b = s.State.Bodies[i].Shape!;
+            Assert.RelNear(was[i].Volume, s.Kernel.MassProperties(b).Volume, 1e-12, $"body {i}: the volume it had");
+            Assert.Equal(was[i].Faces, s.Kernel.FaceCount(b), $"body {i}: its faces");
+            Assert.True(s.Kernel.Bounds(b).Min.ApproxEquals(was[i].Box.Min, 1e-9) && s.Kernel.Bounds(b).Max.ApproxEquals(was[i].Box.Max, 1e-9), $"body {i}: where it was");
+        }
+        // And a script may write the list's own "Regular Solid" with a count it has.
+        s.New();
+        output = new TarazedCad.Core.Scripting.ConsoleInterpreter(s).ExecuteScript("ops.feature.polyhedron(shape=\"Regular Solid\", faces=6, size=\"26 mm\", x=\"120 mm\")\nops.feature.polyhedron(faces=20, shape=\"Regular Solid\", size=\"26 mm\")\n");
+        Assert.False(output.Contains("Error"), output);
+        Assert.RelNear(was[3].Volume, s.Kernel.MassProperties(s.State.Bodies[0].Shape!).Volume, 1e-12, "Regular Solid with 6 faces is the Cube");
+        Assert.Equal(20, s.Kernel.FaceCount(s.State.Bodies[1].Shape!), "Regular Solid with 20 faces is the Icosahedron");
+        s.Call("feature.polyhedron", new Dictionary<string, object?> { ["shape"] = "Regular Solid", ["faces"] = 10 });
+        Assert.True(s.Doc.Features.Last().Health == FeatureHealth.Error && s.Doc.Features.Last().HealthMessage!.Contains("There is no Regular Solid with 10 faces"), s.Doc.Features.Last().HealthMessage ?? "sound?");
+    });
 
     [Test]
     public static void JoinedCutSavedAndOpened() => Kernels.ForEach((s, name) =>

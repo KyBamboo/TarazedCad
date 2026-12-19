@@ -138,4 +138,117 @@ public static class HollowCylinderUiTests
         wb.Dialog.Cancel();
         Frame();
     }
+
+    /// <summary>
+    /// End Thickness as it is used at the dialog (v185 had the inner caps jump when Wall Thickness passed a typed End
+    /// Thickness): empty it follows the wall and shows what it comes to; typed it stays typed, also when equal, and
+    /// sweeping the wall past it moves nothing but the walls; emptied it follows again.
+    /// </summary>
+    [Test]
+    public static void EndThicknessIsEmptyWhileItFollowsAndStaysTypedWhenEqual()
+    {
+        AddonWorkspaceTests.NoPainter painter = new() { Said = new List<string>(), Placed = new List<(string, float, float)>() };
+        Ui ui = new(painter, Theme.Light);
+        using var session = new CadSession(KernelFactory.CreateMeshKernel());
+        var view = new View3DEditor(null, new RoutePipeDialogTests.NoGpu());
+        Workbench wb = new(session, ui, new AddonWorkspaceTests.NoPlatform(), view);
+        var screen = new Rect(0, 0, 1440, 900);
+        void Frame(Action? input = null)
+        {
+            painter.Said!.Clear(); painter.Placed!.Clear();
+            ui.In.BeginFrame(); ui.In.Time += 0.016;
+            input?.Invoke();
+            ui.BeginFrame(); wb.Frame(screen); ui.EndFrame();
+        }
+        void ClickAt(float x, float y)
+        {
+            Frame(() => { ui.In.Mouse = new Vec2f(x, y); });
+            Frame(() => { ui.In.Pressed[0] = true; ui.In.Down[0] = true; });
+            Frame(() => { ui.In.Down[0] = false; ui.In.Released[0] = true; });
+            Frame();
+        }
+        // A row of the dialog by its label: where its field is, and what is written in the field.
+        (float X, float Y) Field(string label)
+        {
+            var at = painter.Placed!.Last(t => t.Text == label);
+            return (wb.Dialog.Rect.X + 12 + 306 * 0.42f + 30, at.Y + 4);
+        }
+        string Shown(string label)
+        {
+            var at = painter.Placed!.Last(t => t.Text == label);
+            float x0 = wb.Dialog.Rect.X + 12 + 306 * 0.42f;
+            return string.Join("", painter.Placed!.Where(t => Math.Abs(t.Y - at.Y) < 6 && t.X >= x0 && t.Text != label).Select(t => t.Text));
+        }
+        // Typing as at the keyboard: click the field (its text is selected), type, and click another field to leave it.
+        void Type(string label, string text, string leaveBy)
+        {
+            var (x, y) = Field(label);
+            ClickAt(x, y);
+            Assert.True(ui.IsEditingText, $"{label} has the keyboard");
+            // (A click puts the caret where it lands; Ctrl+A takes the whole text, and what is typed replaces it.)
+            Frame(() => { ui.In.Mods = Mods.Ctrl; ui.In.Keys.Add(new KeyPress("A", Mods.Ctrl, false)); });
+            ui.In.Mods = Mods.None;
+            if (text.Length == 0) Frame(() => ui.In.Keys.Add(new KeyPress("Backspace", Mods.None, false)));
+            else Frame(() => ui.In.Text.Append(text));
+            var (lx, ly) = Field(leaveBy);
+            ClickAt(lx, ly);
+            Frame(); Frame();
+        }
+        // (A bare number typed in a millimetre design is kept as typed: "6" and "6 mm" are the same length.)
+        static string Mm(string text) => text.Replace(" mm", "");
+        Frame(); Frame();
+
+        Assert.True(wb.Call("feature.cylinder", null, invoke: true));
+        Frame(); Frame();
+        var dialog = wb.Dialog.Session!;
+        var f = (CylinderFeature)dialog.Feature;
+        // The cover from the report: Ø100 × 50, closed at the top, two walls inside it.
+        f.Diameter = "100 mm"; f.Height = "50 mm"; f.Hollow = true; f.Ends = CylinderEnds.ClosedTop; f.InnerWalls = "0.25 20; 2 2";
+        dialog.Preview();
+        Frame(); Frame();
+        double Vol(int i) => session.Kernel.MassProperties(session.State.Bodies.Where(b => b.CreatedBy == f.Id).ElementAt(i).Shape!).Volume;
+        double Wall(double R, double r, double h, double ends) => Math.PI * (R * R * h - r * r * (h - ends));
+
+        // Nothing typed: the field is empty and shows, greyed, the wall's 2 mm; every cap is 2 thick.
+        Assert.True(f.EndFollows, "it follows to begin with");
+        Assert.Equal("2", Mm(Shown("End Thickness")), "the empty field shows what it comes to");
+        Assert.RelNear(Wall(47.75, 27.75, 47.75, 2), Vol(1), 1e-2, "inner wall 1's cap follows the outer wall: 2 thick");
+
+        // The wall typed to 6: End Thickness still follows, and shows 6 mm.
+        Type("Wall Thickness", "6", leaveBy: "Diameter");
+        Assert.Equal("6", Mm(f.WallThickness.Text));
+        Assert.True(f.EndFollows, "typing the wall leaves End Thickness following");
+        Assert.Equal("6", Mm(Shown("End Thickness")));
+        Assert.True((f.DialogNote ?? "").Contains("End Thickness is the same as Wall Thickness (6"), f.DialogNote ?? "");
+        double caps6 = Vol(1);
+        Assert.RelNear(Wall(43.75, 23.75, 43.75, 6), caps6, 1e-2, "inner wall 1 under a 6 mm top, its own top 6 thick");
+
+        // 6 typed into End Thickness, the same as the wall: it is typed now, and stays so.
+        Type("End Thickness", "6", leaveBy: "Diameter");
+        Assert.True(!f.EndFollows && Mm(f.EndThickness.Text) == "6", "typed, though equal to the wall");
+        Assert.True(!(f.DialogNote ?? "").Contains("End Thickness is the same"), "the note no longer says it follows");
+        Assert.RelNear(caps6, Vol(1), 1e-9, "the same caps as when it followed a 6 mm wall");
+
+        // The wall swept past it: 5.92, 6, 6.07. The caps stay 6 thick; only the walls' radii move.
+        foreach (var (typed, wall) in new[] { ("5.92", 5.92), ("6", 6.0), ("6.07", 6.07) })
+        {
+            Type("Wall Thickness", typed, leaveBy: "Diameter");
+            Assert.Equal(typed, Mm(f.WallThickness.Text));
+            Assert.True(!f.EndFollows && Mm(f.EndThickness.Text) == "6", $"wall {typed}: End Thickness is still the typed 6");
+            Assert.Equal(FeatureHealth.Ok, dialog.Health, dialog.Message ?? "");
+            double r1 = 50 - wall - 0.25, r2 = r1 - 22;
+            Assert.RelNear(Wall(r1, r1 - 20, 43.75, 6), Vol(1), 1e-2, $"wall {typed}: inner wall 1's top is 6 thick");
+            Assert.RelNear(Wall(r2, r2 - 2, 35.75, 6), Vol(2), 1e-2, $"wall {typed}: inner wall 2's top is 6 thick");
+            var box = session.Kernel.Bounds(session.State.Bodies.Where(b => b.CreatedBy == f.Id).ElementAt(1).Shape!);
+            Assert.Near(43.75, box.Max.Z, 1e-6, $"wall {typed}: inner wall 1 ends the gap under the 6 mm top");
+        }
+
+        // Emptied: it follows again, and shows the wall's 6.07 mm.
+        Type("End Thickness", "", leaveBy: "Diameter");
+        Assert.True(f.EndFollows, "an emptied field follows again");
+        Assert.Equal("6.07", Mm(Shown("End Thickness")));
+        Assert.RelNear(Wall(43.68, 23.68, 43.68, 6.07), Vol(1), 1e-2, "the caps as thick as the wall once more");
+        wb.Dialog.Cancel();
+        Frame();
+    }
 }

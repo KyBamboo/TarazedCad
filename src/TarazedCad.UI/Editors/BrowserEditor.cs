@@ -27,6 +27,19 @@ public sealed class BrowserEditor : Editor
     public void ExpandDocumentSettings(string? section = null) { _collapsed.Remove("doc"); _collapsed.Remove("settings"); _openSection = section; }
     private string? _openSection;
 
+    /// <summary>The sheet metal rule whose values are open under its row, or null.</summary>
+    private string? _sheetRule;
+    /// <summary>Opens the Sheet Metal Rules in the tree with a rule's values shown (the named one; else the one open before, or the first).</summary>
+    public void ExpandSheetRules(string? name)
+    {
+        _collapsed.Remove("doc"); _collapsed.Remove("sheetrules");
+        var rules = Wb.Session.Doc.SheetMetalRules;
+        _sheetRule = rules.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))?.Name
+            ?? rules.FirstOrDefault(r => string.Equals(r.Name, _sheetRule, StringComparison.OrdinalIgnoreCase))?.Name ?? rules.FirstOrDefault()?.Name;
+        _scroll = 0;
+    }
+    internal string? OpenSheetRule => _sheetRule;
+
     private void ToggleOpen(string key) { if (!_collapsed.Remove(key)) _collapsed.Add(key); }
     private string? _renaming;
     private string _renameText = "";
@@ -93,9 +106,25 @@ public sealed class BrowserEditor : Editor
                     Row("view:" + v.Name, 2, v.Name, "camera", onDouble: () => Wb.View3D?.RestoreNamedView(v));
             // The sheet metal rules of the design (there are none until the first sheet feature or rule is made):
             // each with its thickness; a double-click opens the rule to change it.
-            if (doc.SheetMetalRules.Count > 0 && Row("sheetrules", 1, "Sheet Metal Rules", "sheet_rule", expandable: true) && Open("sheetrules"))
-                foreach (var rule in doc.SheetMetalRules)
-                    Row("sheetrule:" + rule.Name, 2, rule.Name, "sheet_rule", onDouble: () => Wb.Call("sheet.rule", new() { ["name"] = rule.Name }, invoke: true), trailing: rule.Thickness);
+            // A click on a rule opens its values under its row, to be changed in place (SheetRulesUi); "Add rule" is
+            // under the rows. SHEET METAL > Sheet Metal Rule... and the button beside a Rule field come here.
+            if (doc.SheetMetalRules.Count > 0 && Row("sheetrules", 1, "Sheet Metal Rules", "sheet_rule", expandable: true, onClick: () => ToggleOpen("sheetrules")) && Open("sheetrules"))
+            {
+                Layout Fields() => new(Ui, new Rect(_area.X + 2 + 3 * 14 + 4, _y + 2, _area.W - 10 - 3 * 14 - 8, 10000), _y + 2) { RowH = 22, Spacing = 3 };
+                foreach (var rule in doc.SheetMetalRules.ToList())
+                {
+                    bool chosen = string.Equals(_sheetRule, rule.Name, StringComparison.OrdinalIgnoreCase);
+                    var name = rule.Name;
+                    Row("sheetrule:" + name, 2, name, "sheet_rule", selected: chosen, onClick: () => _sheetRule = chosen ? null : name, trailing: rule.Thickness);
+                    if (!chosen) continue;
+                    var l = Fields();
+                    _sheetRule = SheetRulesUi.Draw(l, Wb, name);
+                    _y = l.Y + 4;
+                }
+                var add = Fields();
+                if (SheetRulesUi.DrawAdd(add, Wb) is { } added) _sheetRule = added;
+                _y = add.Y + 4;
+            }
             OriginRows();
             ComponentContents(doc.Root, 1);
         }
@@ -357,18 +386,31 @@ public sealed class BrowserEditor : Editor
         Wb.OnSelectionChangedByUser();
     }
 
-    private IReadOnlyList<MenuEntry> BodyMenu(EvalBody b) => new List<MenuEntry>
+    internal IReadOnlyList<MenuEntry> BodyMenu(EvalBody b)
     {
-        new("Rename", () => { _renaming = "body:" + b.Key; _renameText = Wb.BodyName(b); Ui.FocusText("rename:body:" + b.Key, _renameText); }, "rename"),
-        new("Move/Copy", () => MoveBodies(b.Key), "move", "M"),
-        new("Appearance…", () => { Wb.Session.Selection.Set(new SelItem(SelKind.Body, b.Key)); Wb.ShowAppearance(); }, "appearance"),
-        new("Show/Hide", () => Wb.Call("body.visibility", new() { ["bodies"] = new List<string> { b.Key } }), "eye"),
-        new("Isolate", () => Wb.Isolate(b.Key), "select"),
-        new("Properties", () => { Wb.Session.Selection.Set(new SelItem(SelKind.Body, b.Key)); Wb.Call("inspect.properties"); }, "inspect"),
-        ConfigUi.BodyMenu(Wb, b.Key),
-        MenuEntry.Separator,
-        new("Delete", () => Wb.Call("body.delete", new() { ["bodies"] = new List<string> { b.Key } }), "delete"),
-    };
+        var list = new List<MenuEntry>
+        {
+            new("Rename", () => { _renaming = "body:" + b.Key; _renameText = Wb.BodyName(b); Ui.FocusText("rename:body:" + b.Key, _renameText); }, "rename"),
+            new("Move/Copy", () => MoveBodies(b.Key), "move", "M"),
+        };
+        // The right-clicked body, or all the selected bodies when it is one of them (as Move/Copy takes them): made
+        // into a component; and a flat pattern's body written out as DXF.
+        var sel = Wb.Session.Selection;
+        var keys = sel.Contains(new SelItem(SelKind.Body, b.Key)) ? sel.OfKind(SelKind.Body).Select(i => i.Key).Distinct().ToList() : new List<string> { b.Key };
+        if (Wb.ConvertToComponent(keys) is { } convert) list.Add(convert);
+        if (Wb.ExportFlatPatternOf(new[] { b.Key }) is { } flat) list.Add(flat);
+        list.AddRange(new MenuEntry[]
+        {
+            new("Appearance…", () => { Wb.Session.Selection.Set(new SelItem(SelKind.Body, b.Key)); Wb.ShowAppearance(); }, "appearance"),
+            new("Show/Hide", () => Wb.Call("body.visibility", new() { ["bodies"] = new List<string> { b.Key } }), "eye"),
+            new("Isolate", () => Wb.Isolate(b.Key), "select"),
+            new("Properties", () => { Wb.Session.Selection.Set(new SelItem(SelKind.Body, b.Key)); Wb.Call("inspect.properties"); }, "inspect"),
+            ConfigUi.BodyMenu(Wb, b.Key),
+            MenuEntry.Separator,
+            new("Delete", () => Wb.Call("body.delete", new() { ["bodies"] = new List<string> { b.Key } }), "delete"),
+        });
+        return list;
+    }
 
     /// <summary>Move/Copy on the right-clicked body, or on all selected bodies when it is one of them.</summary>
     private void MoveBodies(string key)

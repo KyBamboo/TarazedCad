@@ -66,6 +66,9 @@ public sealed class PropDrawer
         var id = idPrefix + ":" + p.Identifier;
         var value = p.Get(owner);
         readOnly |= !p.CanWrite;
+        // A feature with rules of its own for its dialog (IDialogRules): an input shown but locked just now.
+        var rules = owner as Core.Features.IDialogRules;
+        readOnly |= rules?.DialogLocked(p.Name) == true;
 
         if (IsSelectionProp(p)) return DrawSelectionChip(l, owner, p, id);
 
@@ -114,22 +117,33 @@ public sealed class PropDrawer
             }
             // A formula ("d1 * 2") keeps its text and its value is shown to its right ("= 40 mm"); a plain value is
             // shown in the field itself, so it gets no "= ..." readout.
-            var text = shown;
+            // A value that follows another until one is typed (IFollowingValues, e.g. a Cylinder's End Thickness): while
+            // it follows, its field is empty and shows, greyed, what it comes to. Typing gives it a value of its own
+            // (which stays, also when equal to what it followed); emptying the field makes it follow again.
+            bool? follows = (owner as Core.Features.IFollowingValues)?.Following(p.Name);
+            var text = follows == true ? "" : shown;
+            var before = text;
             var valueText = UnitText.IsPlainValue(shown) ? null : FormatValue(p, e);
             var fieldRect = valueText == null ? w : w.CutRight(Math.Min(90, w.W * 0.4f));
             if (e.Error != null) ui.P.StrokeRoundRect(fieldRect, ui.Theme.Rounding, 1.5f, ui.Theme.Error);
             bool focus = ReferenceEquals(FocusRequest, p) && !readOnly;
             if (focus) FocusRequest = null;
-            if (!readOnly && ui.TextField(fieldRect, id, ref text, autoFocus: focus, textColor: e.Error != null ? ui.Theme.Error : null, liveDelay: LiveDelay))
+            if (!readOnly && ui.TextField(fieldRect, id, ref text, placeholder: follows == true ? shown : null, autoFocus: focus, textColor: e.Error != null ? ui.Theme.Error : null, liveDelay: LiveDelay))
             {
-                if (text != shown)
+                if (follows != null && string.IsNullOrWhiteSpace(text))
+                {
+                    if (follows == true) return false;
+                    p.Set(owner, ""); // (an empty text: RnaProperty.Set has it follow again)
+                    return true;
+                }
+                if (text != before)
                 {
                     var stored = isLength ? UnitText.LengthFromInput(text, unit, EvaluateQuantity) : text;
                     p.Set(owner, e.WithText(stored));
                     return true;
                 }
             }
-            else if (readOnly) ui.P.TextIn(text, fieldRect.Inset(6, 0), ui.Theme.TextDim);
+            else if (readOnly) ui.P.TextIn(follows == true ? shown : text, fieldRect.Inset(6, 0), ui.Theme.TextDim);
             if (valueText != null)
                 ui.P.TextIn("= " + valueText, w.TakeRight(Math.Min(90, w.W * 0.4f)).Inset(4, 0), ui.Theme.TextDim, HAlign.Right, FontSize.Small);
             if (e.ParamName != null)
@@ -156,10 +170,26 @@ public sealed class PropDrawer
             {
                 var nd = Math.Clamp(p.IsInteger ? Math.Round(sv) : sv * fmt.DisplayScale, fmt.Min, fmt.Max);
                 bool moved = nd != d;
-                if (moved) { p.Set(owner, p.IsInteger ? Math.Round(nd) : nd); d = nd; _scrubChanged = true; }
+                if (moved)
+                {
+                    // (The feature may take the edit its own way: a Polyhedron's Faces goes to the nearest count
+                    // its shape has, so what was set is read back.)
+                    if (rules?.DialogSet(p.Name, p.IsInteger ? Math.Round(nd) : nd, typed: false) != true) p.Set(owner, p.IsInteger ? Math.Round(nd) : nd);
+                    nd = Convert.ToDouble(p.Get(owner), CultureInfo.InvariantCulture);
+                    moved = nd != d; d = nd;
+                    if (moved) _scrubChanged = true;
+                }
                 scrubbed = ScrubReport(moved, released);
             }
-            if (ui.NumberField(w, id, ref d, fmt, enabled: !readOnly, liveDelay: LiveDelay)) { p.Set(owner, d); return true; }
+            // Typed (the field's text was being edited, or was left by a click elsewhere) or dragged in the field.
+            bool typed = ui.EditingText(id + ":text") != null || ui.CommitPending(id + ":text");
+            double before = d;
+            if (ui.NumberField(w, id, ref d, fmt, enabled: !readOnly, liveDelay: LiveDelay))
+            {
+                if (rules?.DialogSet(p.Name, d, typed) != true) { p.Set(owner, d); return true; }
+                // (A drag resting on a count the shape has not asks for it again every frame: nothing has changed.)
+                return typed || Convert.ToDouble(p.Get(owner), CultureInfo.InvariantCulture) != before;
+            }
             return scrubbed;
         }
         if (p.Meta.Subtype == PropSubtype.Material)
@@ -185,9 +215,26 @@ public sealed class PropDrawer
         {
             // Values from a fixed list (thread sizes of the chosen standard, hardware parts...).
             var ci = -1;
-            for (int i = 0; i < choices.Count; i++) if (string.Equals(choices[i], (string?)value, StringComparison.OrdinalIgnoreCase)) { ci = i; break; }
+            var chosen = rules?.DialogShown(p.Name) ?? (string?)value;
+            for (int i = 0; i < choices.Count; i++) if (string.Equals(choices[i], chosen, StringComparison.OrdinalIgnoreCase)) { ci = i; break; }
+            // A list whose entries can be changed somewhere (a sheet metal Rule): a small button beside it goes there,
+            // with the chosen entry.
+            if ((owner as Core.Features.IPropChoiceEditor)?.ChoiceEditor(p.Name) is { } editor)
+            {
+                var br = new Rect(w.Right - w.H, w.Y, w.H, w.H);
+                w = new Rect(w.X, w.Y, w.W - w.H - 4, w.H);
+                if (ui.IconButton(br, "edit", editor.Tip, id: id + ":edit"))
+                {
+                    var args = new Dictionary<string, object?> { [editor.Argument] = chosen ?? "" };
+                    _wb.Post(() => _wb.Call(editor.Operator, args, invoke: true));
+                }
+            }
             var ni = ui.Dropdown(w, id, ci, choices, p.Description, enabled: !readOnly);
-            if (ni != ci && ni >= 0) { p.Set(owner, choices[ni]); return true; }
+            if (ni != ci && ni >= 0)
+            {
+                if (rules?.DialogSet(p.Name, choices[ni], typed: false) != true) p.Set(owner, choices[ni]);
+                return true;
+            }
             return false;
         }
         if (p.IsString)

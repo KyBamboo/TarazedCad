@@ -42,13 +42,26 @@ public enum SheetSide { Side1, Side2 }
 
 [Feature("sheet_flange", "Flange", Category = "Sheet Metal", Icon = "sheet_flange", Order = 10,
     Description = "The first plate of a sheet metal part: a closed sketch outline given the rule's thickness.")]
-public sealed class SheetFlangeFeature : Feature
+public sealed class SheetFlangeFeature : Feature, ISheetRuleUser, IPropChoices, IPropChoiceEditor
 {
-    [Prop("Outline", Subtype = PropSubtype.ProfileSelection, Order = -50, Description = "One closed sketch outline: the plate.")]
+    [Prop("Outline", Subtype = PropSubtype.ProfileSelection, Order = -50, Single = true, Description = "One closed sketch outline: the plate. Picking another takes its place.")]
     public List<ProfileRef> Profiles { get; set; } = new();
 
-    [Prop("Rule", Description = "The sheet metal rule's name (thickness, bend radius, K-factor). Empty: the design's first rule.")]
+    [Prop("Rule", Description = "The sheet metal rule this is made by (thickness, bend radius, K-factor): one of the design's rules. The button beside it opens the rules to change them. (In a script an empty name stands for the design's first rule.)")]
     public string Rule { get; set; } = "";
+
+    // The Rule field is never empty and is a list: the design gets its starting rules the moment the tool is started,
+    // and a tool that names no rule names the first. The names are noted each time the inputs are looked at, for the
+    // dialog's list (which is asked without the design).
+    private IReadOnlyList<string> _ruleNames = Array.Empty<string>();
+    public IReadOnlyList<string>? ChoicesFor(string propertyName) => propertyName == nameof(Rule) && _ruleNames.Count > 0 ? _ruleNames : null;
+    public (string Operator, string Argument, string Tip)? ChoiceEditor(string propertyName) => propertyName == nameof(Rule) ? ("sheet.rule", "name", "Sheet metal rules: change this rule, add or remove rules") : null;
+    public override bool OnInputs(Document doc, EvalState before, InputsEvent what)
+    {
+        bool changed = SheetRules.Give(doc, this);
+        _ruleNames = doc.SheetMetalRules.Select(r => r.Name).ToList();
+        return changed;
+    }
 
     [Prop("Side", Description = "Which side of the sketch the thickness goes to. Side 1: the side the sketch faces.")]
     [JsonConverter(typeof(LenientEnum<SheetSide>))] public SheetSide Side { get; set; } = SheetSide.Side1;
@@ -120,7 +133,7 @@ public enum SheetFlangeWidth { FullEdge, Centered, Offsets }
 
 [Feature("sheet_edge_flange", "Edge Flange", Category = "Sheet Metal", Icon = "sheet_edge_flange", Order = 20,
     Description = "Fold a wall up from a straight edge of a sheet metal plate: a true bend and a flat wall.")]
-public sealed class SheetEdgeFlangeFeature : Feature
+public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote
 {
     [Prop("Edges", Subtype = PropSubtype.TopoSelection, Order = -50, Description = "Straight edges where a plate's big face meets its side. The wall turns to the side of the face the edge is on.")]
     public List<BodyTopoRef> Edges { get; set; } = new();
@@ -147,8 +160,25 @@ public sealed class SheetEdgeFlangeFeature : Feature
     [Prop("Rule's Bend Radius", Description = "Use the inside bend radius of the body's sheet metal rule.")] public bool RuleRadius { get; set; } = true;
     [Prop("Bend Radius", Subtype = PropSubtype.Distance, ShowIf = "!RuleRadius", Description = "The inside radius of this bend.")] public Expr BendRadius { get; set; } = "2 mm";
 
-    [Prop("Corner Gap", Subtype = PropSubtype.Distance, Description = "Where two flanged edges meet at a corner, each wall stops this far short of the other (an open corner).")]
+    [Prop("Corner Gap", Subtype = PropSubtype.Distance, Description = "Where two flanged edges meet at a corner, each wall's bend stops this far short of the other wall's bend (an open corner). A wall ends where its bend ends, so at a square corner the two walls stand the bend radius and this gap apart.")]
     public Expr CornerGap { get; set; } = "0.25 mm";
+
+    // What the corner comes to, said in the dialog. (Found using v185: with the rule's radius of 1.5 mm, which could
+    // not be changed then, a Corner Gap of 0 or 0.25 or 0.5 leaves an opening of 1.5, 1.75 or 2 mm, which looks as if
+    // the gap did nothing. Nothing in the gap depends on where the radius comes from.)
+    private (double Radius, double Gap, double Angle, int Edges)? _corner;
+    [JsonIgnore]
+    public string? DialogNote
+    {
+        get
+        {
+            if (_corner is not { } c) return null;
+            string where = Math.Abs(c.Angle - Math.PI / 2) < 1e-9
+                ? $" At a square corner the two walls stand {c.Radius + c.Gap:0.###} mm apart (the bend radius {c.Radius:0.###} mm and the gap {c.Gap:0.###} mm)."
+                : "";
+            return $"Corner Gap: where two flanged edges meet, each wall's bend stops {c.Gap:0.###} mm short of the other's.{where}";
+        }
+    }
 
     /// <summary>Settings of older designs that are not used now (the corner style), kept as read.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? More { get; set; }
@@ -171,7 +201,12 @@ public sealed class SheetEdgeFlangeFeature : Feature
         SheetWalls.Build(ctx, this, Edges, new WallAsk
         {
             Angle = angle,
-            Radius = rule => RuleRadius ? rule.BendRadius : ctx.Length(BendRadius, "Bend Radius"),
+            Radius = rule =>
+            {
+                double r = RuleRadius ? rule.BendRadius : ctx.Length(BendRadius, "Bend Radius");
+                _corner = (r, gap, angle, Edges.Count);   // (for the dialog's note; not part of what is made)
+                return r;
+            },
             // The flat wall past the bend, from the height and where it is measured from.
             Wall = (rule, r) =>
             {

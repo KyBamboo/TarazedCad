@@ -1,7 +1,9 @@
 # TarazedCad sample: Polyhedra - a tray of many-faced shapes: the dice, their points and their faces
 # Run:  TarazedCad --script samples/polyhedra.apxs
-# CREATE > Polyhedron makes a solid with 4 to 30 flat faces. Give it a count and it makes that count's usual shape;
-# Shape lists the others there are. Every shape here is one feature, resting on a face on the tray.
+# CREATE > Polyhedron makes a solid with 4 to 30 flat faces. In its dialog the Shape is chosen first (Regular Solid,
+# Pyramid, Prism, ... and the named solids) and Faces then steps through the counts that shape has. In a script a
+# count alone (faces=10) makes that count's usual shape, and shape= names another (faces=14, shape="Cuboctahedron").
+# Every shape here is one feature, resting on a face on the tray.
 #   back row    the dice: 4, 6, 8, 10, 12 and 20 faces
 #   middle row  what can be done to the points: sharp, flat, flat in, rounded, rounded in, tumbled
 #               (the two inward ones with Points' Appearance, so that their hollows are orange)

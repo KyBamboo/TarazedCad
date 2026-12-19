@@ -33,7 +33,7 @@
 //                          {type:'pixels', name, width, height, data}  (RGBA, rows bottom-up)
 //                          {type:'answer', id, text}
 //                          {type:'error', text}
-//                          {type:'progress', loaded, total}          bytes of the program fetched so far, of how many
+//                          {type:'progress', loaded, total, saying}  bytes of the program fetched so far, of how many; saying: from where
 //                          {type:'lost', saved}                      the browser took the GL context away; saved: the design was written for recovery
 //                          (an 'error' after the first frame also carries saved)
 //
@@ -143,6 +143,7 @@ async function ask(m) {
         case 'cost': return host.FrameCost() + '|' + frameCalls + '|' + frames + '|' + wideLines();
         case 'heavy': { const said = `${heavy.frames} frames with the 3D view, ${(heavy.ms / Math.max(1, heavy.frames)).toFixed(2)} ms and ${Math.round(heavy.calls / Math.max(1, heavy.frames))} crossings each, ${wideLines()} extra line passes`; heavy.frames = 0; heavy.ms = 0; heavy.calls = 0; return said; }
         case 'totals': return host.Totals();
+        case 'loading': return JSON.stringify({ kept: loading.kept, fetched: loading.fetched, saying: loading.saying });
         // (What a failing graphics driver does: the context is taken away. And a fault nothing catches.)
         case 'lose': gl.getExtension('WEBGL_lose_context').loseContext(); return 'lost';
         case 'throw': setTimeout(() => { throw new Error('a fault made for the test'); }); return 'thrown';
@@ -221,23 +222,79 @@ async function restoreKept() {
 //   a gzipped one is asked for as <name>.gz and unpacked on the way in by the browser's own DecompressionStream,
 //   so the runtime is handed the same bytes, as a stream, with the type it expects;
 //   the others are fetched with the checksum the runtime's own list gives for them, as the runtime would.
-function loaderFor(build) {
+//
+// Kept in this browser: every file the runtime is handed is also written to the browser's Cache Storage, in a
+// cache named after the build ("tarazed-build-<build>"), so a later visit to the same build downloads none of
+// them. The shell has already asked the site which build it holds (build.json, never taken from a cache), so:
+//   the same build: every file comes from the copy kept here, and nothing is downloaded;
+//   a new build: everything is downloaded once and kept as it arrives; the copies of other builds are thrown
+//   away once the new one has started (not before, so a download cut short leaves the old copy in place);
+//   a start from the kept copy that fails throws that copy away, so a reload downloads afresh.
+// What is kept is the file as the runtime is handed it (the compiled code already unpacked). The scripts the
+// runtime imports itself (dotnet*.js, 0.4 MB) are not kept here: the browser's ordinary cache keeps those. A
+// browser that gives no Cache Storage (a private window may refuse it) fetches everything as before.
+// Once a start has gone through, the names of the files it was handed are written beside them (".started"):
+// the next visit starts "from the copy kept" only if every one of those is there.
+const KEPT = 'tarazed-build-';
+const loading = { kept: 0, fetched: 0, saying: '', names: [] };   // tests: how this start's files arrived
+let keptNow = null;                                    // { name, cache, have, older, listed } of this start, or null
+// A kept file is filed under its own name (in its build's cache, so the name alone is enough).
+const keyOf = name => new URL('kept/' + encodeURIComponent(name), self.location).href;
+
+async function keptCopy(build) {
+    if (!build.build || typeof caches === 'undefined') return null;
+    try {
+        const name = KEPT + build.build, cache = await caches.open(name);
+        const have = new Set((await cache.keys()).map(r => r.url));
+        const older = (await caches.keys()).filter(n => n.startsWith(KEPT) && n !== name);
+        const listed = await cache.match(keyOf('.started')).then(r => r ? r.json() : null).catch(() => null);
+        return { name, cache, have, older, listed: Array.isArray(listed) ? listed : null };
+    } catch (e) { return null; }
+}
+
+async function loaderFor(build) {
     if (!build || !build.sizes) return null;
     const packed = build.packed || [], total = build.total || 0;
+    const kept = keptNow = await keptCopy(build);
+    const whole = kept && kept.listed && kept.listed.every(n => kept.have.has(keyOf(n)));
+    loading.saying = !kept ? 'Loading TarazedCad...'
+        : whole ? 'Starting TarazedCad from the copy kept in this browser...'
+        : kept.older.length ? 'Downloading the new version of TarazedCad...'
+        : kept.have.size ? 'Downloading the rest of TarazedCad...' : 'Downloading TarazedCad...';
+    postMessage({ type: 'status', text: loading.saying });
     let loaded = 0, told = 0;
     const count = n => {
         loaded += n;
         const now = performance.now();
-        if (now - told > 100 || loaded >= total) { told = now; postMessage({ type: 'progress', loaded: Math.min(loaded, total), total }); }
+        if (now - told > 100 || loaded >= total) { told = now; postMessage({ type: 'progress', loaded: Math.min(loaded, total), total, saying: loading.saying }); }
     };
     // The bytes of a response counted as they arrive.
     const counted = body => body.pipeThrough(new TransformStream({ transform(chunk, c) { count(chunk.byteLength); c.enqueue(chunk); } }));
+    // A copy of what the runtime is handed: the body is split in two, one half to the runtime and one written to the
+    // cache. A copy that cannot be written (the browser's storage full) is simply not kept.
+    const keep = (name, res) => {
+        if (!kept) return res;
+        const [mine, theirs] = res.body.tee();
+        kept.cache.put(keyOf(name), new Response(mine, { headers: { 'Content-Type': res.headers.get('Content-Type') || 'application/octet-stream' } })).catch(() => { });
+        return new Response(theirs, { status: 200, headers: res.headers });
+    };
     return (type, name, defaultUri, integrity) => {
         const gz = packed.includes(name), url = defaultUri + (gz ? '.gz' : '') + stamp;
         if (type === 'dotnetjs') { count(build.sizes[name] || 0); return url; }    // a script: the runtime imports it itself
+        loading.names.push(name);
+        if (kept && kept.have.has(keyOf(name)))
+            return kept.cache.match(keyOf(name)).then(r => {
+                if (!r) return download(name, gz, url, integrity);
+                loading.kept++; count(build.sizes[name] || 0);
+                return r;
+            });
+        return download(name, gz, url, integrity);
+    };
+    function download(name, gz, url, integrity) {
+        loading.fetched++;
         return fetch(url, gz || !integrity ? {} : { integrity }).then(async r => {
             if (!r.ok) throw new Error(`${name}: the site answered ${r.status}`);
-            if (!gz) return new Response(counted(r.body), { status: r.status, headers: r.headers });
+            if (!gz) return keep(name, new Response(counted(r.body), { status: r.status, headers: r.headers }));
             // A server may already have unpacked it on the way (Content-Encoding: gzip). Look at the first two
             // bytes: 1f 8b is gzip still to unpack, anything else is the file itself.
             const reader = counted(r.body).getReader();
@@ -249,9 +306,9 @@ function loaderFor(build) {
             });
             const zipped = !first.done && first.value.length >= 2 && first.value[0] === 0x1f && first.value[1] === 0x8b;
             const body = zipped ? rest.pipeThrough(new DecompressionStream('gzip')) : rest;
-            return new Response(body, { headers: { 'Content-Type': name.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' } });
+            return keep(name, new Response(body, { headers: { 'Content-Type': name.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' } }));
         });
-    };
+    }
 }
 
 // (The runtime's builder takes a loader or nothing at all: handing it "none" breaks its own loading.)
@@ -272,10 +329,22 @@ async function start(m) {
     // dotnet.js, wherever that is.
     const framework = (m.build && m.build.framework) || '_framework';
     const [{ dotnet }, { makeGpu }] = await Promise.all([import('./' + framework + '/dotnet.js' + stamp), import('./gpu.js' + stamp)]);
-    const loader = loaderFor(m.build);
+    const loader = await loaderFor(m.build);
     // (A site as built, with no list of sizes: the runtime says how many of its files have arrived.)
     const config = loader ? {} : { onDownloadResourceProgress: (done, of) => postMessage({ type: 'status', text: `Loading TarazedCad... ${done} of ${of} files` }) };
-    runtime = await withLoader(dotnet.withDiagnosticTracing(false).withModuleConfig(config), loader).create();
+    try {
+        runtime = await withLoader(dotnet.withDiagnosticTracing(false).withModuleConfig(config), loader).create();
+    } catch (e) {
+        // Started from a kept copy and failed: that copy goes, so that a reload downloads the build afresh.
+        if (keptNow && loading.kept > 0) await caches.delete(keptNow.name).catch(() => { });
+        throw e;
+    }
+    // Started: the list of what it was handed is written beside the files, and the copies kept of other builds are
+    // no longer wanted.
+    if (keptNow) {
+        keptNow.cache.put(keyOf('.started'), new Response(JSON.stringify(loading.names), { headers: { 'Content-Type': 'application/json' } })).catch(() => { });
+        for (const old of keptNow.older) caches.delete(old).catch(() => { });
+    }
     const { setModuleImports, getAssemblyExports, getConfig } = runtime;
     // Every call .NET makes into the GL module is counted, so that a frame's cost in crossings is known.
     const gpu = makeGpu(gl, canvas, !!m.thinLines), counted = {};

@@ -448,6 +448,8 @@ public sealed class Ui
 
     /// <summary>Whether a text field currently has keyboard focus.</summary>
     public bool IsEditingText => Focus != 0 && _edit != null;
+    /// <summary>True when the field with this id was left by a click elsewhere last frame and its text is about to be handed back to it (see TextField).</summary>
+    public bool CommitPending(string id) => _pendingCommit is { } p && p.Id == Id(id);
 
     /// <summary>
     /// Keeps the focused text field focused through this frame's mouse press — a press on the drag handle of the panel the

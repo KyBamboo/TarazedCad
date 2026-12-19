@@ -188,6 +188,8 @@ public sealed class RnaProperty
     public void Set(object owner, object? value)
     {
         if (!Info.CanWrite) throw new InvalidOperationException($"Property '{Identifier}' is read-only.");
+        // A value that follows another until one is typed: an empty text is "none of its own", so it follows again.
+        if (value is string blank && string.IsNullOrWhiteSpace(blank) && owner is Features.IFollowingValues fv && fv.Following(Name) != null) { fv.Follow(Name); return; }
         var v = Rna.Convert(value, Type, UnitKind);
         // New text for an expression keeps its model parameter name ("d3" stays "d3"), so references to it and
         // configuration columns survive edits made by scripts, timeline.set_property and feature dialogs.

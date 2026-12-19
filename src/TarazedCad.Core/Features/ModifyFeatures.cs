@@ -1040,13 +1040,19 @@ public sealed class SplitBodyFeature : Feature
 public enum MoveType { FreeMove, Rotate }
 
 /// <summary>
-/// Translate/rotate bodies, optionally as a copy (Fusion Move/Copy, shortcut M). Free Move: X/Y/Z distances and X/Y/Z
-/// angles about the bodies' centre — X first, then Y, then Z, each about the world axis through the centre (Blender's
-/// XYZ Euler); the handle rings follow the turned bodies. Rotate: an angle about an axis (origin axis, edge, sketch
-/// line…), then the distances.
+/// Move bodies, optionally as a copy (Fusion Move/Copy, shortcut M). One free movement: the handles in the view slide
+/// and turn the bodies, and what they do is kept as X/Y/Z distances and X/Y/Z angles about the move's origin (X first,
+/// then Y, then Z, each about the world axis through the origin: Blender's XYZ Euler); the numbers can be typed too.
+/// The origin is the centre of the bodies until it is put somewhere else (<see cref="Pivot"/>). An Align list lines
+/// the bodies up with what stays (<see cref="Align"/>): face to face, hole to hole, point to point.
 /// </summary>
+/// <remarks>
+/// Designs from before the free movement was the only one may hold a move of the other kind, an angle about a picked
+/// axis (<see cref="MoveType.Rotate"/>). It is read and worked out as it always was, and its dialog shows its axis and
+/// angle; it cannot be made new from the dialog (a script may still ask for it by name).
+/// </remarks>
 [Feature("move", "Move/Copy", Category = "Modify", Icon = "move", Order = 70, Shortcut = "M")]
-public sealed class MoveFeature : Feature
+public sealed class MoveFeature : Feature, IDialogNote
 {
     // Same compatibility scheme as SplitBodyFeature: Type is read before Angle, so a stored Type wins, and only files
     // without one (made before Free Move) let a non-zero Angle switch the type to Rotate.
@@ -1055,16 +1061,17 @@ public sealed class MoveFeature : Feature
     private Expr _angle = "0 deg";
 
     [Prop("Bodies", Subtype = PropSubtype.BodySelection)] public List<string> Bodies { get; set; } = new();
-    [Prop("Move Type", Description = "Free Move: distances and X/Y/Z angles about the bodies' centre (drag the handles). Rotate: an angle about an axis.")]
+    /// <summary>Not offered any more (every move is a free one); kept for the designs and scripts that hold a Rotate.</summary>
+    [Prop("Move Type", Hidden = true, Description = "FreeMove (every new move) or Rotate (an older design's angle about an axis).")]
     public MoveType Type { get => _type; set { _type = value; _typeSet = true; } }
     [Prop("X Distance", Subtype = PropSubtype.Distance)] public Expr Dx { get; set; } = "0 mm";
     [Prop("Y Distance", Subtype = PropSubtype.Distance)] public Expr Dy { get; set; } = "0 mm";
     [Prop("Z Distance", Subtype = PropSubtype.Distance)] public Expr Dz { get; set; } = "0 mm";
-    [Prop("X Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=FreeMove", Description = "Turn about X through the bodies' centre (applied first, then Y, then Z).")]
+    [Prop("X Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=FreeMove", Description = "Turn about X through the move's origin (applied first, then Y, then Z).")]
     public Expr Rx { get; set; } = "0 deg";
-    [Prop("Y Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=FreeMove", Description = "Turn about Y through the bodies' centre, after the X angle.")]
+    [Prop("Y Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=FreeMove", Description = "Turn about Y through the move's origin, after the X angle.")]
     public Expr Ry { get; set; } = "0 deg";
-    [Prop("Z Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=FreeMove", Description = "Turn about Z through the bodies' centre, after the X and Y angles.")]
+    [Prop("Z Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=FreeMove", Description = "Turn about Z through the move's origin, after the X and Y angles.")]
     public Expr Rz { get; set; } = "0 deg";
     [Prop("Rotation Axis", Subtype = PropSubtype.AxisSelection, ShowIf = "Type=Rotate")] public AxisRef Axis { get; set; } = AxisRef.Z;
     /// <summary>Angle about <see cref="Axis"/>. A non-zero angle given without a move type (files and scripts from before
@@ -1072,9 +1079,54 @@ public sealed class MoveFeature : Feature
     [Prop("Angle", Subtype = PropSubtype.Angle, ShowIf = "Type=Rotate")]
     public Expr Angle { get => _angle; set { _angle = value; if (!_typeSet && !IsZeroAngle(value.Text)) _type = MoveType.Rotate; } }
     [Prop("Create Copy")] public bool Copy { get; set; }
-    /// <summary>World point (mm) the Free Move angles turn about; null = centre of the bodies' bounding box. The handles set it
-    /// to the centre they show, so it stays put while the angles change.</summary>
+    /// <summary>The move's origin: the world point (mm, before the move) the handles sit at and the angles turn about;
+    /// null = the centre of the bodies' bounding box. The handles keep it at the centre they show while nothing has
+    /// been turned, unless it was put somewhere (<see cref="OriginSet"/>).</summary>
     public Vec3d? Pivot { get; set; }
+    /// <summary>True once the origin was put somewhere by hand (dragged, snapped or given by a script): it then stays
+    /// there, whatever the bodies' centre does.</summary>
+    public bool OriginSet { get; set; }
+    /// <summary>The origin for a script: "x, y, z" in mm (where the bodies are before the move), or "" for the bodies' centre.</summary>
+    [Prop("Origin", Hidden = true, Description = "The point the angles turn about: 'x, y, z' (mm, before the move); empty = the centre of the bodies.")]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Origin
+    {
+        get => OriginSet && Pivot is { } p ? FormattableString.Invariant($"{p.X:0.######}, {p.Y:0.######}, {p.Z:0.######}") : "";
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value)) { OriginSet = false; Pivot = null; return; }
+            var c = value.Trim('(', ')', ' ').Split(',', StringSplitOptions.TrimEntries).Select(x => Rna.Rna.ParseNumberWithUnit(x, Util.UnitKind.Length)).ToArray();
+            if (c.Length != 3) throw new ArgumentException("Origin takes three coordinates: x, y, z.");
+            Pivot = new Vec3d(c[0], c[1], c[2]); OriginSet = true;
+        }
+    }
+
+    /// <summary>The Align list: what of the moving bodies lines up with what of the ones that stay. Taken in order.</summary>
+    public List<MoveAlign> AlignRows { get; set; } = new();
+    /// <summary>The Align list for a script, as words: rows apart by ';', each "face A to B [flip] [offset n]", "hole A
+    /// to B [flip]" or "point A to B", a pick being "Body: +Z", "Body: hole near x,y,z", "Body: circle near x,y,z" or
+    /// "Body: edge near x,y,z [start|end]". Reading it gives the rows back the same way.</summary>
+    [Prop("Align", Hidden = true, Description = "Rows apart by ';': 'face A to B [flip] [offset n]', 'hole A to B [flip]', 'point A to B'; a pick is 'Body: +Z', 'Body: hole near x,y,z', 'Body: circle near x,y,z' or 'Body: edge near x,y,z [start|end]'.")]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Align
+    {
+        get => AlignGeometry.FormatRows(AlignRows, k => k);
+        set => AlignRows = AlignGeometry.ParseRows(value ?? "");
+    }
+
+    /// <summary>The move as last worked out (its rows' states, what is left free, where the handles sit); null before the first time.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public MoveSolved? Solved { get; private set; }
+
+    /// <summary>A word under the inputs: what an older Rotate move is, and which rows of the Align list do not hold.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DialogNote
+    {
+        get
+        {
+            if (Type == MoveType.Rotate) return "An older move: a turn about an axis, then the distances. It stays as it was made.";
+            return null;
+        }
+    }
 
     // True for literal zero angles such as "0", "-0.0 deg", ".0", "0°" or "0 rad"; any expression counts as non-zero.
     private static bool IsZeroAngle(string text) =>
@@ -1127,7 +1179,9 @@ public sealed class MoveFeature : Feature
     private static double Near(double a, double to) => a + 2 * Math.PI * Math.Round((to - a) / (2 * Math.PI));
 
     /// <summary>Centre of the bodies' bounding box (world) before this move.</summary>
-    public Vec3d DefaultPivot(EvalContext ctx)
+    public Vec3d DefaultPivot(EvalContext ctx) => BodiesBox(ctx) is { IsEmpty: false } box ? box.Center : Vec3d.Zero;
+
+    private Box3d BodiesBox(EvalContext ctx)
     {
         var box = Box3d.Empty;
         foreach (var key in Bodies)
@@ -1136,13 +1190,14 @@ public sealed class MoveFeature : Feature
             if (body.Shape == null) continue;
             box.Add(ctx.Kernel.Bounds(body.Shape).Transformed(ctx.ComponentToWorld(body.ComponentId)));
         }
-        return box.IsEmpty ? Vec3d.Zero : box.Center;
+        return box;
     }
 
     /// <summary>
-    /// The move as one world-space matrix (points are multiplied on the right, so the rightmost factor acts first):
-    /// Rotate = turn about the axis, then translate; Free Move = shift the pivot to the origin, turn, shift back, then
-    /// translate.
+    /// The move as one world-space matrix (points are multiplied on the right, so the rightmost factor acts first).
+    /// An older Rotate: turn about the axis, then translate. Otherwise: shift the origin to zero, turn, shift back,
+    /// then translate; and with an Align list, the rows first, then that on top, then the rows again (see
+    /// <see cref="AlignSolver"/>).
     /// </summary>
     public Mat4d WorldTransform(EvalContext ctx)
     {
@@ -1151,13 +1206,74 @@ public sealed class MoveFeature : Feature
         {
             var a = ctx.ResolveAxis(Axis);
             var ang = ctx.Angle(Angle);
-            return Math.Abs(ang) > 1e-12 ? t * Mat4d.RotateAbout(a.Origin, a.Direction, ang) : t;
+            var whole = Math.Abs(ang) > 1e-12 ? t * Mat4d.RotateAbout(a.Origin, a.Direction, ang) : t;
+            Solved = new MoveSolved(whole, Mat4d.Identity, Pivot ?? Vec3d.Zero, Array.Empty<AlignRowState>(), new MoveFreedom(MoveFreedom.All.Slide, 0, Vec3d.UnitZ));
+            return whole;
         }
         double x = ctx.Angle(Rx), y = ctx.Angle(Ry), z = ctx.Angle(Rz);
-        if (Math.Abs(x) < 1e-12 && Math.Abs(y) < 1e-12 && Math.Abs(z) < 1e-12) return t;
-        var p = Pivot ?? DefaultPivot(ctx);
-        return t * Mat4d.Translate(p) * FreeRotation(x, y, z).ToMatrix() * Mat4d.Translate(-p);
+        bool turned = !(Math.Abs(x) < 1e-12 && Math.Abs(y) < 1e-12 && Math.Abs(z) < 1e-12);
+        if (AlignRows.Count == 0)
+        {
+            // (Exactly as before there were rows: nothing made before may come out differently.)
+            if (!turned)
+            {
+                Solved = new MoveSolved(t, Mat4d.Identity, Pivot ?? Vec3d.Zero, Array.Empty<AlignRowState>(), MoveFreedom.All);
+                return t;
+            }
+            var p = Pivot ?? DefaultPivot(ctx);
+            var m = t * Mat4d.Translate(p) * FreeRotation(x, y, z).ToMatrix() * Mat4d.Translate(-p);
+            Solved = new MoveSolved(m, Mat4d.Identity, p, Array.Empty<AlignRowState>(), MoveFreedom.All);
+            return m;
+        }
+        return Aligned(ctx, new Vec3d(ctx.Length(Dx), ctx.Length(Dy), ctx.Length(Dz)), FreeRotation(x, y, z));
     }
+
+    /// <summary>The move with an Align list.</summary>
+    private Mat4d Aligned(EvalContext ctx, Vec3d shift, Quatd turn)
+    {
+        var rows = new AlignRow?[AlignRows.Count];
+        var notes = new string?[AlignRows.Count];
+        string? lost = null; var lostAt = new HashSet<int>();
+        for (int i = 0; i < AlignRows.Count; i++)
+        {
+            var a = AlignRows[i];
+            if (a.Moving == null || a.Fixed == null) { notes[i] = a.Moving == null ? "Pick on the body being moved." : "Pick on a body that stays."; continue; }
+            try
+            {
+                // The first pick must be on a body this move moves, the second on one it leaves.
+                bool movingMoves = AlignGeometry.BodyOf(ctx, a.Moving) is { } mb && Bodies.Contains(mb.Key);
+                bool fixedMoves = AlignGeometry.BodyOf(ctx, a.Fixed) is { } fb && Bodies.Contains(fb.Key);
+                var me = AlignGeometry.Resolve(ctx, a.Moving, a.Kind, out var problem1);
+                var fe = AlignGeometry.Resolve(ctx, a.Fixed, a.Kind, out var problem2);
+                if (!movingMoves) { notes[i] = "Its first pick is not on a body being moved."; continue; }
+                if (fixedMoves) { notes[i] = "Its second pick is on a moving body."; continue; }
+                if (me is not { } m1 || fe is not { } f1) { notes[i] = Sentence(problem1 ?? problem2 ?? "that pick does not suit"); continue; }
+                if (m1.Shape != f1.Shape) { notes[i] = a.Kind == AlignKind.FaceToFace ? "Pick two flat faces, or two round ones." : "The two picks are not of a kind."; continue; }
+                rows[i] = new AlignRow(m1.Shape, m1, f1, a.Flip, a.Kind == AlignKind.FaceToFace && m1.Shape == AlignShape.Plane ? a.Offset : 0);
+            }
+            catch (FeatureException ex)
+            {
+                // A pick that is gone: the row is marked, and the feature fails below like any feature with a lost reference.
+                notes[i] = "A pick of this row is lost: pick again."; lostAt.Add(i);
+                lost ??= $"Align {i + 1} ({MoveAlign.Label(a.Kind)}): {ex.Message}";
+            }
+        }
+        var box = BodiesBox(ctx);
+        var pivot = Pivot ?? (box.IsEmpty ? Vec3d.Zero : box.Center);
+        var (onlyRows, final, states, freedom) = AlignSolver.Solve(rows, notes,
+            s => Rigid.Shift(shift) * Rigid.About(s.Point(pivot), turn) * s, pivot, box.IsEmpty ? 1 : Math.Max(1, box.Diagonal));
+        for (int i = 0; i < states.Length; i++)
+        {
+            if (lostAt.Contains(i)) states[i] = states[i] with { Lost = true };
+            else if (!states[i].Met) ctx.Warning($"Align {i + 1} ({MoveAlign.Label(AlignRows[i].Kind)}) does not hold: {states[i].Message}");
+        }
+        var whole = final.ToMatrix();
+        Solved = new MoveSolved(whole, onlyRows.ToMatrix(), pivot, states, freedom);
+        if (lost != null) throw new FeatureException(lost);
+        return whole;
+    }
+
+    private static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..] + (s.EndsWith('.') ? "" : ".");
 
     public override void Evaluate(EvalContext ctx)
     {

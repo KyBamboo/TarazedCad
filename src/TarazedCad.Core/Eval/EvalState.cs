@@ -190,11 +190,23 @@ public sealed class ConstructionEval
 /// Result of evaluating the timeline up to some feature: bodies, sketches and construction geometry.
 /// Snapshots are cheap shallow copies (shapes are immutable and shared).
 /// </summary>
+/// <summary>The tool of a Cut or Intersect (see <see cref="EvalState.Tools"/>): the feature, the operation and the shape in world coordinates.</summary>
+public sealed class ToolShown
+{
+    public ToolShown(string featureId, Features.FeatureOperation operation, Shape shape) { FeatureId = featureId; Operation = operation; Shape = shape; }
+    public string FeatureId { get; }
+    public Features.FeatureOperation Operation { get; }
+    public Shape Shape { get; }
+    private ShapeMesh? _mesh;
+    /// <summary>The tool's display mesh, made the first time it is asked for and kept (a tool nobody looks at costs nothing).</summary>
+    public ShapeMesh Mesh(IGeometryKernel kernel, TessellationOptions options) => _mesh ??= kernel.Tessellate(Shape, options);
+}
+
 public sealed class EvalState
 {
     // Bodies in creation order; a replaced body keeps its position.
     private readonly List<EvalBody> _bodies;
-    public EvalState() { _bodies = new(); Sketches = new(); Construction = new(); Lights = new(); Threads = new(); }
+    public EvalState() { _bodies = new(); Sketches = new(); Construction = new(); Lights = new(); Threads = new(); Tools = new(); }
     // Copy for the next feature: new collections holding the same immutable items, so a feature can add, replace and
     // remove entries without touching the state cached for the feature before it.
     private EvalState(EvalState o)
@@ -210,7 +222,16 @@ public sealed class EvalState
         Sheets = new Dictionary<string, Sheet.SheetRecord>(o.Sheets);
         FlatPatterns = new Dictionary<string, Sheet.FlatPattern>(o.FlatPatterns);
         Unfolded = new Dictionary<string, Sheet.UnfoldedSheet>(o.Unfolded);
+        // (Not carried on: the tools are those of the feature this state is made by.)
+        Tools = new List<ToolShown>();
     }
+
+    /// <summary>
+    /// What the feature that made this state cut with, or kept the common part with (Operation Cut or Intersect): the
+    /// tool as it stood in the world, which is gone from the result. Kept so that the feature's dialog can show it
+    /// see-through over the preview. Each state has its own feature's tools only.
+    /// </summary>
+    public List<ToolShown> Tools { get; }
 
     public IReadOnlyList<EvalBody> Bodies => _bodies;
     /// <summary>Evaluated sketches by sketch feature id (or derived key "&lt;feature id&gt;:&lt;name&gt;", see

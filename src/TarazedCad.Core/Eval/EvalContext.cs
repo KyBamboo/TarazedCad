@@ -395,6 +395,9 @@ public sealed class EvalContext
         var affected = new List<string>();
         var toolBounds = Kernel.Bounds(tool);
         if (toolBounds.IsEmpty) throw new FeatureException("The feature produced no geometry.");
+        // A tool that cuts (or is kept only where it meets the bodies) is not in the result: it is noted, so that the
+        // feature's dialog can show it see-through while it is open (EvalState.Tools).
+        if (op is FeatureOperation.Cut or FeatureOperation.Intersect) State.Tools.Add(new ToolShown(Feature.Id, op, tool));
 
         // Explicit targets when given; otherwise every solid whose world bounding box overlaps the tool's. This is a
         // box test only, so a body whose box overlaps the tool's without the solids touching is still a target.

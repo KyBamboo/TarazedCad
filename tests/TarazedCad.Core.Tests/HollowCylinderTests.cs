@@ -106,8 +106,8 @@ public static class HollowCylinderTests
         Assert.True(tubes.Skip(1).Select(b => b.DefaultName).SequenceEqual(new[] { $"{outer} inner 1", $"{outer} inner 2", $"{outer} inner 3" }), string.Join(", ", tubes.Select(b => b.DefaultName)));
 
         // One inner wall with each kind of closed end: the gap is left at the closed ends too, open ends are flush.
-        // Outer Ø60 × 40 wall 3 (ends 3); inner "4 2": radius 23/21, its own ends 2 thick.
-        (string Ends, double Z0, double Z1, double Take)[] kinds = { ("ClosedBottom", 7, 40, 2), ("ClosedTop", 0, 33, 2), ("ClosedBoth", 7, 33, 4) };
+        // Outer Ø60 × 40 wall 3 (ends 3); inner "4 2": radius 23/21, its ends 3 thick as every closed end is.
+        (string Ends, double Z0, double Z1, double Take)[] kinds = { ("ClosedBottom", 7, 40, 3), ("ClosedTop", 0, 33, 3), ("ClosedBoth", 7, 33, 6) };
         double x = 80;
         foreach (var (ends, z0, z1, take) in kinds)
         {
@@ -140,6 +140,56 @@ public static class HollowCylinderTests
         Assert.Equal(2, touching.Count, "touching walls stay two bodies");
         Assert.RelNear(Wall(18, 16, 20, 0), Volume(s, touching[1]), Tol(s), "the touching inner wall");
         Assert.True(((CylinderFeature)s.Doc.Features.Last()).DialogNote!.Contains("inner wall 1 touches the wall outside it"), ((CylinderFeature)s.Doc.Features.Last()).DialogNote);
+    });
+
+    [Test]
+    public static void SweepingTheWallPastEndThicknessMovesOnlyTheWalls() => Kernels.ForEach((s, _) =>
+    {
+        // The cover that showed it (v185): Ø100 × 50, closed at the top, End Thickness 6, and two walls inside it,
+        // "0.25 20; 2 2". With the wall at 5.92 or 6.07 the inner caps were 6 thick; at exactly 6 they jumped to 20
+        // and 2 (each wall's own thickness), because an End Thickness reading the same as Wall Thickness was taken
+        // for one nobody typed. Now every closed end is End Thickness thick whatever the wall is.
+        double x = 0;
+        foreach (var wall in new[] { 5.92, 6.0, 6.07 })
+        {
+            string w = wall.ToString(System.Globalization.CultureInfo.InvariantCulture) + " mm";
+            var made = Made(s, "feature.cylinder", ("diameter", "100 mm"), ("height", "50 mm"), ("hollow", true), ("wall_thickness", w), ("ends", "ClosedTop"), ("end_thickness", "6 mm"), ("inner_walls", "0.25 20; 2 2"), ("x", $"{x} mm"));
+            Assert.Equal(3, made.Count, $"wall {w}: three bodies");
+            Assert.False(((CylinderFeature)s.Doc.Features.Last()).EndFollows, $"wall {w}: a typed End Thickness stays typed, also when it equals the wall");
+            double r1 = 50 - wall - 0.25, r2 = r1 - 20 - 2;
+            Assert.RelNear(Wall(50, 50 - wall, 50, 6), Volume(s, made[0]), Tol(s), $"wall {w}: the outer wall, its top 6 thick");
+            Assert.RelNear(Wall(r1, r1 - 20, 43.75, 6), Volume(s, made[1]), Tol(s), $"wall {w}: inner wall 1, its top 6 thick");
+            Assert.RelNear(Wall(r2, r2 - 2, 35.75, 6), Volume(s, made[2]), Tol(s), $"wall {w}: inner wall 2, its top 6 thick");
+            Box(s, made[1], new Vec3d(x - r1, -r1, 0), new Vec3d(x + r1, r1, 43.75), $"wall {w}: inner wall 1 ends the gap under the 6 mm top");
+            Box(s, made[2], new Vec3d(x - r2, -r2, 0), new Vec3d(x + r2, r2, 35.75), $"wall {w}: inner wall 2 ends the gap under inner wall 1's 6 mm top");
+            x += 120;
+        }
+        // Nothing typed: End Thickness follows the outer wall, and every wall's closed end is that thick. Sweeping
+        // the wall moves the caps with it smoothly: at w they are w thick, with no jump on the way.
+        x = 0;
+        foreach (var wall in new[] { 5.92, 6.0, 6.07 })
+        {
+            string w = wall.ToString(System.Globalization.CultureInfo.InvariantCulture) + " mm";
+            var made = Made(s, "feature.cylinder", ("diameter", "100 mm"), ("height", "50 mm"), ("hollow", true), ("wall_thickness", w), ("ends", "ClosedTop"), ("inner_walls", "0.25 20; 2 2"), ("x", $"{x} mm"), ("y", "140 mm"));
+            var f = (CylinderFeature)s.Doc.Features.Last();
+            Assert.True(f.EndFollows && f.EndThickness.Text == w, "it follows, and reads what it comes to");
+            double r1 = 50 - wall - 0.25, r2 = r1 - 20 - 2, top1 = 50 - wall - 0.25, top2 = top1 - wall - 2;
+            Assert.RelNear(Wall(r1, r1 - 20, top1, wall), Volume(s, made[1]), Tol(s), $"following, wall {w}: inner wall 1's top is as thick as the outer wall");
+            Assert.RelNear(Wall(r2, r2 - 2, top2, wall), Volume(s, made[2]), Tol(s), $"following, wall {w}: inner wall 2's top too");
+            x += 120;
+        }
+        // Typed equal, then the wall changed: the end stays what was typed. Emptied: it follows again.
+        var cup = (CylinderFeature)s.Doc.Features.Last();
+        Kernels.Ok(s.Call("timeline.set_property", Args(("feature", cup.Id), ("property", "end_thickness"), ("value", "6.07 mm"))), s);
+        Assert.False(cup.EndFollows, "typed, though equal to the wall");
+        Kernels.Ok(s.Call("timeline.set_property", Args(("feature", cup.Id), ("property", "wall_thickness"), ("value", "4 mm"))), s);
+        Assert.Equal("6.07 mm", cup.EndThickness.Text, "the typed end stays when the wall changes");
+        var after = s.State.Bodies.Where(b => b.CreatedBy == cup.Id).ToList();
+        Assert.RelNear(Wall(46 - 0.25, 46 - 20.25, 50 - 6.07 - 0.25, 6.07), Volume(s, after[1]), Tol(s), "inner wall 1 under a 6.07 top, the wall now 4");
+        Kernels.Ok(s.Call("timeline.set_property", Args(("feature", cup.Id), ("property", "end_thickness"), ("value", ""))), s);
+        Assert.True(cup.EndFollows && cup.EndThickness.Text == "4 mm", "emptied: it follows the wall again");
+        after = s.State.Bodies.Where(b => b.CreatedBy == cup.Id).ToList();
+        Assert.RelNear(Wall(46 - 0.25, 46 - 20.25, 50 - 4 - 0.25, 4), Volume(s, after[1]), Tol(s), "inner wall 1 under a 4 mm top");
     });
 
     [Test]
@@ -188,12 +238,13 @@ public static class HollowCylinderTests
         Fails("feature.cylinder", "Thickness 1 must be more than 0", Tube(("wall_thickness", "2 mm"), ("inner_walls", "3 0")));
         Fails("feature.cylinder", "Write each wall as its gap and its thickness", Tube(("wall_thickness", "2 mm"), ("inner_walls", "3")));
         // A cup 30 high with a 2 mm floor: an inner cup with a gap of 28 has its floor at the mouth.
-        Fails("feature.cylinder", "Gap 1 must be less than 27.5 mm: inner wall 1 has 28 mm of height inside the wall outside it, for its closed end (0.5 mm) and the gap beyond it.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBottom"), ("inner_walls", "28 0.5"));
-        Fails("feature.cylinder", "Gap 1 must be less than 25 mm: inner wall 1 has 28 mm of height inside the wall outside it, for its closed end (3 mm) and the gap beyond it.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBottom"), ("inner_walls", "27 3"));
-        // Its own closed end thicker than the height there is; a can in a can (two closed ends, two gaps); and End
-        // Thickness typed, which every wall's closed ends take.
-        Fails("feature.cylinder", "Thickness 1 must be less than 28 mm: inner wall 1 has 28 mm of height inside the wall outside it, and its closed end is that thick.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBottom"), ("inner_walls", "1 30"));
-        Fails("feature.cylinder", "Gap 1 must be less than 12 mm: inner wall 1 has 26 mm of height inside the wall outside it, for its two closed ends (1 mm each) and the gap beyond each.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBoth"), ("inner_walls", "12 1"));
+        Fails("feature.cylinder", "Gap 1 must be less than 26 mm: inner wall 1 has 28 mm of height inside the wall outside it, for its closed end (2 mm) and the gap beyond it.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBottom"), ("inner_walls", "28 0.5"));
+        Fails("feature.cylinder", "Gap 1 must be less than 26 mm: inner wall 1 has 28 mm of height inside the wall outside it, for its closed end (2 mm) and the gap beyond it.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBottom"), ("inner_walls", "27 3"));
+        // A closed end thicker than the height there is inside (End Thickness following a 10 mm wall: 10 at the outer
+        // floor, 20 left, and the inner floor 10 more with nothing over for a second inner wall's); a can in a can
+        // (two closed ends, two gaps); and End Thickness typed, which every wall's closed ends take.
+        Fails("feature.cylinder", "Wall Thickness (which End Thickness follows) must be less than 9 mm: inner wall 2 has 9 mm of height inside the wall outside it, and its closed end is that thick.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "10 mm"), ("ends", "ClosedBottom"), ("inner_walls", "1 3; 1 3"));
+        Fails("feature.cylinder", "Gap 1 must be less than 11 mm: inner wall 1 has 26 mm of height inside the wall outside it, for its two closed ends (2 mm each) and the gap beyond each.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBoth"), ("inner_walls", "12 1"));
         Fails("feature.cylinder", "Gap 1 must be less than 1 mm: inner wall 1 has 16 mm of height inside the wall outside it, for its two closed ends (7 mm each) and the gap beyond each.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBoth"), ("end_thickness", "7 mm"), ("inner_walls", "1 2"));
         Fails("feature.cylinder", "End Thickness must be less than 7.4 mm: inner wall 1 has 14.8 mm of height inside the wall outside it, and each of its two closed ends is that thick.", ("diameter", "100 mm"), ("height", "30 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("ends", "ClosedBoth"), ("end_thickness", "7.6 mm"), ("inner_walls", "1 2"));
         Fails("feature.dome", "Gap 1 and Thickness 1 leave no room: together they must be less than 18 mm", ("diameter", "40 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("inner_walls", "17 2"));
@@ -272,8 +323,8 @@ public static class HollowCylinderTests
         Assert.Equal(5, s.State.Bodies.Count(b => b.Shape != null), "three cups and two domes");
         var cup = s.Doc.Features.OfType<CylinderFeature>().Single();
         Assert.True(cup.Hollow && cup.Ends == CylinderEnds.ClosedBottom && cup.InnerWalls == "4 2; 3 1.5");
-        // Cups: 30/27 from 0 with a 3 floor; 23/21 from 7 with a 2 floor; 18/16.5 from 12 with a 1.5 floor.
-        double cups = Wall(30, 27, 40, 3) + Wall(23, 21, 33, 2) + Wall(18, 16.5, 28, 1.5), domes = DomeWall(40, 37) + DomeWall(32, 30);
+        // Cups, every floor 3 thick as the outer wall is: 30/27 from 0; 23/21 from 7; 18/16.5 from 13.
+        double cups = Wall(30, 27, 40, 3) + Wall(23, 21, 33, 3) + Wall(18, 16.5, 27, 3), domes = DomeWall(40, 37) + DomeWall(32, 30);
         Assert.RelNear(cups + domes, Kernels.Volume(s), Exact(s) ? 1e-7 : 2e-2, "all five by formula");
     });
 }

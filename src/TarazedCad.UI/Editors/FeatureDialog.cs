@@ -60,6 +60,8 @@ public sealed class FeatureDialog
     public void Close()
     {
         Session = null;
+        _wb.SetRowPick(null);
+        MoveRows.Closed();
         _wb.Props.ActiveSelectionProp = null;
         _wb.SelectionInputChanged();
     }
@@ -73,7 +75,9 @@ public sealed class FeatureDialog
         const float w = 330;
         var f = s.Feature;
         // Measure content height with a dry layout pass estimate.
-        int rows = s.Rna.Properties.Count(pp => pp.IsVisible(f) && pp.Name != "Name");
+        int rows = s.Rna.Properties.Count(pp => pp.IsVisible(f) && pp.Name != "Name" && !(f is MoveFeature mv0 && MoveRows.Owns(mv0, pp)));
+        // (A Move's values, origin and Align rows are rows of their own after its inputs: see MoveRows.)
+        if (f is MoveFeature moved && MoveRows.For(moved)) rows += MoveRows.Rows(moved);
         // (A Route Pipe's points are rows of their own in place of the one line of text: see RoutePipeRows.)
         if (f is RoutePipeFeature routed) rows += RoutePipeRows.Rows(routed) - 1;
         // (The inner walls of a hollow Cylinder or Dome likewise: see WallRows.)
@@ -135,13 +139,16 @@ public sealed class FeatureDialog
         // One row per visible input, in declaration order. Visibility depends on other inputs (the ShowIf of [Prop]),
         // so the set of rows is worked out again every frame.
         WallRows.Drawn.Clear(); // (what a test may click is what this frame draws)
+        MoveRows.Drawn.Clear();
         foreach (var prop in s.Rna.Properties)
         {
             if (!prop.IsVisible(f) || prop.Name == "Name") continue;
             if (f is RoutePipeFeature route && prop.Name == nameof(RoutePipeFeature.Points)) { changed |= RoutePipeRows.Draw(ui, l, route, "dlg:" + f.Id + ":route"); continue; }
             if (f is IInnerWalls inner && prop.Name == nameof(IInnerWalls.InnerWalls)) { changed |= WallRows.Draw(ui, l, inner, "dlg:" + f.Id + ":walls", _wb.Props.LiveDelay); continue; }
+            if (f is MoveFeature mv && MoveRows.Owns(mv, prop)) continue;
             changed |= _wb.Props.Draw(l, f, prop, "dlg:" + f.Id);
         }
+        if (f is MoveFeature move && MoveRows.For(move)) changed |= MoveRows.Draw(_wb, l, s, move, "dlg:" + f.Id);
         _wb.Props.LiveDelay = 0;
         if (changed)
         {

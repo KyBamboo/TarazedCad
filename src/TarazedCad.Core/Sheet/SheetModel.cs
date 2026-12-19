@@ -75,9 +75,60 @@ public sealed record SheetRuleValues(string Name, double Thickness, double BendR
     public double BendAllowance(double angle, double radius) => angle * (radius + KFactor * Thickness);
 }
 
+/// <summary>A feature that names the sheet metal rule it is made by (Flange, Contour Flange): it follows a rule's new name, and a rule it uses cannot be removed.</summary>
+public interface ISheetRuleUser
+{
+    /// <summary>The rule's name; empty stands for the design's first rule.</summary>
+    string Rule { get; set; }
+}
+
 /// <summary>Finding a design's rules and working out their values.</summary>
 public static class SheetRules
 {
+    /// <summary>The features that use the rule at this place in the design's list (a feature that names no rule uses the first).</summary>
+    public static List<Features.Feature> Users(Document doc, int at)
+    {
+        if (at < 0 || at >= doc.SheetMetalRules.Count) return new();
+        string name = doc.SheetMetalRules[at].Name;
+        return doc.Features.Where(f => f is ISheetRuleUser u && (string.Equals(u.Rule.Trim(), name, StringComparison.OrdinalIgnoreCase) || (at == 0 && u.Rule.Trim().Length == 0))).ToList();
+    }
+
+    /// <summary>
+    /// Whether a rule may stand in the design as it is written: null, or why not in a sentence. <paramref name="at"/>
+    /// is its place in the list (-1 for a new rule); its name must be its own, and its values must work out.
+    /// </summary>
+    public static string? WhyNot(Document doc, int at, SheetMetalRule rule)
+    {
+        string name = rule.Name.Trim();
+        if (name.Length == 0) return "Give the rule a name.";
+        if (doc.SheetMetalRules.Where((r, i) => i != at).Any(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))) return $"There is already a rule named '{name}'.";
+        try { Resolve(rule, ParameterTable.Build(doc)); }
+        catch (FeatureException e) { return e.Message; }
+        return null;
+    }
+
+    /// <summary>A name no rule of the design has yet: the stem, or the stem with the first free number.</summary>
+    public static string FreeName(Document doc, string stem = "Rule")
+    {
+        bool Taken(string n) => doc.SheetMetalRules.Any(r => string.Equals(r.Name, n, StringComparison.OrdinalIgnoreCase));
+        for (int n = doc.SheetMetalRules.Count + 1; ; n++) if (!Taken($"{stem} {n}")) return $"{stem} {n}";
+    }
+
+    /// <summary>
+    /// What a tool that asks for a rule does the moment it is started (its dialog opens, or a script makes it): the
+    /// design gets the starting rules if it has none, and a tool that names no rule, or one that is not there, names
+    /// the design's first. True when that changed anything the tool is worked out from.
+    /// </summary>
+    public static bool Give(Document doc, ISheetRuleUser user)
+    {
+        bool had = doc.SheetMetalRules.Count > 0;
+        Ensure(doc);
+        // (A name that is not there is said by the feature when it is worked out, not swapped for another.)
+        if (user.Rule.Trim().Length > 0) return !had;
+        user.Rule = doc.SheetMetalRules[0].Name;
+        return true;
+    }
+
     /// <summary>
     /// Gives the design the starting rules if it has none (called when a sheet feature is made, so a design with no
     /// sheet metal in it carries no rules).

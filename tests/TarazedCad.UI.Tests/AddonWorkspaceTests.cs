@@ -30,7 +30,9 @@ public static class AddonWorkspaceTests
         public void FillPolygon(ReadOnlySpan<Vec2f> points, Col c) { }
         /// <summary>When set, every string drawn is added to it (a test reads what a dialog says).</summary>
         public List<string>? Said;
-        public void Text(string text, float x, float y, Col c, FontSize size = FontSize.Normal, bool mono = false) => Said?.Add(text);
+        /// <summary>When set, where every string was drawn too (a test finds a row by its label and reads or clicks beside it).</summary>
+        public List<(string Text, float X, float Y)>? Placed;
+        public void Text(string text, float x, float y, Col c, FontSize size = FontSize.Normal, bool mono = false) { Said?.Add(text); Placed?.Add((text, x, y)); }
         public Vec2f MeasureText(string text, FontSize size = FontSize.Normal, bool mono = false) => new(7 * text.Length, 14);
         public void TextWarped(string text, FontSize size, Func<Vec2f, Vec2f> map, Col c) { }
         public float LineHeight(FontSize size = FontSize.Normal, bool mono = false) => 14;

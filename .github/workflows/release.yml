@@ -1,0 +1,131 @@
+# Builds the Windows program from the release's own source when a release is published on GitHub, checks that it
+# runs, and attaches it to the release as TarazedCad-<tag>-win-x64.zip.
+#
+# Signing (see CODE_SIGNING.md): when the repository has the secret SIGNPATH_API_TOKEN and the variable
+# SIGNPATH_ORGANIZATION_ID, the package is sent to SignPath before it is attached, and the job waits while the
+# request is approved by hand on SignPath's site; what comes back signed is what is attached. Without them the
+# package is attached unsigned. SignPath holds the key: it never comes here.
+#
+# The version of the program's files comes from the release's tag: v187 gives 187.0.0, v1.2.3 gives 1.2.3.
+# "Run workflow" by hand builds and checks the package and keeps it with the run (nothing attached, nothing signed).
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write         # attach the zip to the release
+  actions: read           # SignPath reads this run's details and its artifact
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  windows:
+    name: Windows package
+    runs-on: windows-latest   # a GitHub-hosted machine, as SignPath's open-source programme requires
+    timeout-minutes: 240
+    env:
+      TAG: ${{ github.event.release.tag_name || 'trial' }}
+      SIGNING: ${{ github.event_name == 'release' && secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Version from the tag
+        id: version
+        run: |
+          $v = $env:TAG -replace '^[vV]', ''
+          if ($v -notmatch '^\d+(\.\d+){0,2}$') { $v = '0.0.0' }
+          while ($v.Split('.').Count -lt 3) { $v += '.0' }
+          "value=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Tag ${env:TAG}, so the files say version $v"
+
+      # The whole solution first: the add-ons (gears, flow) are built and placed in the program's addons folder.
+      - name: Build
+        run: dotnet build TarazedCad.sln -c Release -p:Version=${{ steps.version.outputs.value }}
+
+      - name: Package
+        run: |
+          $dest = 'out/TarazedCad'
+          dotnet publish src/TarazedCad.App -c Release -r win-x64 --self-contained true -p:DebugType=none `
+            -p:PublishReadyToRun=true -p:Version=${{ steps.version.outputs.value }} -o $dest
+          if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+          New-Item -ItemType Directory -Force "$dest/addons" | Out-Null
+          Copy-Item src/TarazedCad.App/bin/Release/net8.0/addons/*.dll "$dest/addons"
+          Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md, CODE_SIGNING.md $dest
+          Copy-Item docs/REFERENCE.md $dest
+
+      # The packaged program builds a sample without its window: a package that cannot start fails here.
+      - name: Check the package runs
+        run: |
+          $dir = 'out/TarazedCad'
+          $p = Start-Process -FilePath "$dir/TarazedCad.exe" -ArgumentList '--headless --script samples/fillets.apxs --strict' `
+               -WorkingDirectory $dir -PassThru -NoNewWindow -Wait
+          if ($p.ExitCode -ne 0) { throw "the packaged program failed (exit $($p.ExitCode))" }
+
+      - name: Keep the unsigned package with the run
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: TarazedCad-${{ env.TAG }}-win-x64
+          path: out/
+          if-no-files-found: error
+
+      - name: Sign through SignPath
+        if: env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'TarazedCad' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 12600   # the request is approved by hand: up to 3½ hours
+          output-artifact-directory: signed
+
+      - name: Zip
+        run: |
+          $from = if ($env:SIGNING -eq 'true') { 'signed' } else { 'out' }
+          if (-not (Test-Path "$from/TarazedCad/TarazedCad.exe")) { throw "no package in $from" }
+          $zip = "TarazedCad-$env:TAG-win-x64.zip"
+          Compress-Archive -Path "$from/TarazedCad" -DestinationPath $zip
+          "ZIP=$zip" >> $env:GITHUB_ENV
+
+      - name: Keep the zip with the run
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP }}
+          path: ${{ env.ZIP }}
+
+      # The release's notes get the code signing policy's link (SignPath asks for it on the release pages) and, for a
+      # signed package, the line SignPath asks every signed release to carry.
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$env:TAG" "$env:ZIP" --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'attaching the zip failed' }
+          $policy = "https://github.com/$env:GITHUB_REPOSITORY/blob/main/CODE_SIGNING.md"
+          $line = if ($env:SIGNING -eq 'true') {
+            "Windows: $env:ZIP, signed. Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). [Code signing policy]($policy)."
+          } else {
+            "Windows: $env:ZIP (not signed: Windows may warn before it opens). [Code signing policy]($policy)."
+          }
+          $body = gh release view "$env:TAG" --json body --jq .body
+          if ($body -notmatch [regex]::Escape('Code signing policy')) {
+            $notes = if ($body) { "$body`n`n$line" } else { $line }
+            $notes | Out-File -Encoding utf8 notes.md
+            gh release edit "$env:TAG" --notes-file notes.md
+          }

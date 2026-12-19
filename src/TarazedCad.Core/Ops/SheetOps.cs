@@ -31,22 +31,19 @@ public sealed class SheetRuleOp : Operator
 
     public override OpStatus Invoke(OpContext ctx, OpEvent? ev)
     {
-        // The dialog shows the rule as it is, ready to edit: the named rule, or with no name the design's first rule,
-        // or (a design with no rule yet) the first of the ready-made ones, which is added when the dialog is confirmed.
-        var r = ctx.Doc.SheetMetalRules.FirstOrDefault(x => string.Equals(x.Name, Name.Trim(), StringComparison.OrdinalIgnoreCase))
-                ?? (Name.Trim().Length == 0 ? ctx.Doc.SheetMetalRules.FirstOrDefault() ?? SheetMetalRule.Defaults()[0] : null);
-        if (r != null)
+        // In the window (the SHEET METAL menu, the button beside a Rule field, a double-click on a rule in the
+        // browser): the rules are opened to be changed, the named one chosen. A design that has no rule yet gets the
+        // starting ones there and then. (Before this, the command was run at once with the rule as it was, which
+        // changed nothing: there was nowhere to change a rule.)
+        if (ctx.Ui != null)
         {
-            Name = r.Name;
-            if (Thickness.Length == 0) Thickness = r.Thickness;
-            if (BendRadius.Length == 0) BendRadius = r.BendRadius;
-            if (KFactor.Length == 0) KFactor = r.KFactor;
-            if (Relief == SheetReliefChoice.Unchanged) Relief = r.BendRelief == BendReliefKind.Tear ? SheetReliefChoice.Tear : SheetReliefChoice.Rectangular;
-            if (ReliefWidth.Length == 0) ReliefWidth = r.ReliefWidth;
-            if (ReliefDepth.Length == 0) ReliefDepth = r.ReliefDepth;
-            if (TearWidth.Length == 0) TearWidth = r.TearWidth;
+            bool had = ctx.Doc.SheetMetalRules.Count > 0;
+            SheetRules.Ensure(ctx.Doc);
+            if (!had) ctx.Session.Commit("Sheet metal rules");
+            ctx.Ui.ShowSheetRules(Name.Trim().Length > 0 ? Name.Trim() : null);
+            return OpStatus.Cancelled;   // nothing was changed by the command itself
         }
-        return base.Invoke(ctx, ev);
+        return Execute(ctx);
     }
 
     public override OpStatus Execute(OpContext ctx)
@@ -55,6 +52,10 @@ public sealed class SheetRuleOp : Operator
         if (name.Length == 0) return Fail(ctx, "Give the rule a name.");
         var doc = ctx.Doc;
         int at = doc.SheetMetalRules.FindIndex(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+        // A rule that is there, named with nothing to change, in a window (the console's `ops.sheet.rule(name="X")`):
+        // the rule is shown, to be changed in place.
+        bool asksNothing = Relief == SheetReliefChoice.Unchanged && new[] { Thickness, BendRadius, KFactor, ReliefWidth, ReliefDepth, TearWidth, RenameTo }.All(v => v.Trim().Length == 0);
+        if (at >= 0 && asksNothing && ctx.Ui != null) { ctx.Ui.ShowSheetRules(doc.SheetMetalRules[at].Name); return OpStatus.Cancelled; }
         // The change is made on a copy and checked there; the design's rule is replaced only when all of it is good.
         var rule = at < 0 ? new SheetMetalRule { Name = name } : Serialization.Json.Deserialize<SheetMetalRule>(Serialization.Json.Serialize(doc.SheetMetalRules[at], compact: true))!;
         string oldName = rule.Name;
@@ -67,22 +68,18 @@ public sealed class SheetRuleOp : Operator
         if (Relief == SheetReliefChoice.Rectangular) rule.BendRelief = BendReliefKind.Rectangular;
         if (Relief == SheetReliefChoice.Tear) rule.BendRelief = BendReliefKind.Tear;
         string newName = RenameTo.Trim();
-        if (newName.Length > 0 && !string.Equals(newName, rule.Name, StringComparison.Ordinal))
-        {
-            if (doc.SheetMetalRules.Where((r, i) => i != at).Any(r => string.Equals(r.Name, newName, StringComparison.OrdinalIgnoreCase))) return Fail(ctx, $"There is already a rule named '{newName}'.");
-            rule.Name = newName;
-        }
-        // The values must work out before the rule is kept: a rule that cannot be evaluated would break every sheet feature.
-        SheetRuleValues v;
-        try { v = SheetRules.Resolve(rule, ParameterTable.Build(doc)); }
-        catch (FeatureException e) { return Fail(ctx, e.Message); }
+        if (newName.Length > 0 && !string.Equals(newName, rule.Name, StringComparison.Ordinal)) rule.Name = newName;
+        // The name must be the rule's own and the values must work out before the rule is kept: a rule that cannot
+        // be evaluated would break every sheet feature.
+        if (SheetRules.WhyNot(doc, at, rule) is { } why) return Fail(ctx, why);
+        var v = SheetRules.Resolve(rule, ParameterTable.Build(doc));
         if (at < 0) doc.SheetMetalRules.Add(rule);
         else
         {
             doc.SheetMetalRules[at] = rule;
-            // The features that name the rule follow a new name.
+            // The features that name the rule follow a new name (Flange and Contour Flange alike).
             if (!string.Equals(rule.Name, oldName, StringComparison.Ordinal))
-                foreach (var f in doc.Features.OfType<SheetFlangeFeature>().Where(f => string.Equals(f.Rule, oldName, StringComparison.OrdinalIgnoreCase))) f.Rule = rule.Name;
+                foreach (var f in doc.Features.OfType<ISheetRuleUser>().Where(f => string.Equals(f.Rule.Trim(), oldName, StringComparison.OrdinalIgnoreCase))) f.Rule = rule.Name;
         }
         ctx.Session.Recompute();
         ctx.Report(ReportLevel.Info, $"Sheet metal rule '{rule.Name}': {v.Thickness:0.###} mm thick, bend radius {v.BendRadius:0.###} mm, K-factor {v.KFactor:0.###}.");
@@ -102,7 +99,7 @@ public sealed class SheetRuleRemoveOp : Operator
         int i = doc.SheetMetalRules.FindIndex(r => string.Equals(r.Name, Name.Trim(), StringComparison.OrdinalIgnoreCase));
         if (i < 0) return Fail(ctx, $"There is no sheet metal rule named '{Name}'.");
         // A flange with no rule named uses the first rule: that one cannot go while such a flange is there either.
-        var users = doc.Features.OfType<SheetFlangeFeature>().Where(f => string.Equals(f.Rule, doc.SheetMetalRules[i].Name, StringComparison.OrdinalIgnoreCase) || (i == 0 && f.Rule.Trim().Length == 0)).Select(f => f.Name).ToList();
+        var users = SheetRules.Users(doc, i).Select(f => f.Name).ToList();
         if (users.Count > 0) return Fail(ctx, $"The rule is used by {string.Join(", ", users)}.");
         doc.SheetMetalRules.RemoveAt(i);
         ctx.Session.Recompute();

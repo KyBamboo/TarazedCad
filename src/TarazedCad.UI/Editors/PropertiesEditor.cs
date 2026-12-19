@@ -563,6 +563,11 @@ internal static class DocumentSettingsUi
             int endless = wb.Prefs.EndlessDrag ? 0 : 1;
             int ne = ui.Segmented(ew, "pref:endless", endless, new[] { "On", "Off" });
             if (ne != endless) { wb.Prefs.EndlessDrag = ne == 0; wb.Prefs.Save(); }
+            // Sketching: no perspective while a sketch is drawn, and an angled view of the result when it is left.
+            var (_, sw) = l.PropRow("Sketch view");
+            int flat = wb.Prefs.SketchFlatView ? 0 : 1;
+            int nf = ui.Segmented(sw, "pref:sketchview", flat, new[] { "Flat, then angled", "Turn only" });
+            if (nf != flat) { wb.Prefs.SketchFlatView = nf == 0; wb.Prefs.Save(); }
             var (_, aw) = l.PropRow("Autosave");
             var mins = wb.Prefs.AutosaveMinutes;
             if (ui.NumberField(aw, "pref:autosave", ref mins, new NumberFormat("min", 1, 0.5, 0, 120))) { wb.Prefs.AutosaveMinutes = mins; wb.Prefs.Save(); }

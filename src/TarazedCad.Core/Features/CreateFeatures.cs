@@ -538,7 +538,7 @@ public sealed class BoxFeature : PrimitiveFeature
 }
 
 [Feature("cylinder", "Cylinder", Category = "Create", Icon = "cylinder", Order = 61, Description = "Cylinder primitive, solid or hollow: a tube, a cup, a cover or a sealed can, with more walls inside it if wanted.")]
-public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
+public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote, IFollowingValues
 {
     [Prop("Diameter", Subtype = PropSubtype.Distance, Description = "The outside diameter, hollow or not.")] public Expr Diameter { get; set; } = "20 mm";
     [Prop("Height", Subtype = PropSubtype.Distance)] public Expr Height { get; set; } = "30 mm";
@@ -551,17 +551,18 @@ public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
     [Prop("Ends", Order = 12, ShowIf = "Hollow", Description = "Open Both: a tube. Closed Bottom: a cup (closed at the low end along the axis). Closed Top: a cover, as a hollow dome is. Closed Both: a sealed can, its hollow shut inside.")]
     public CylinderEnds Ends { get; set; } = CylinderEnds.OpenBoth;
 
-    // End Thickness. A closed end is as thick as the wall unless another thickness is typed; and one nobody typed
-    // should not stay behind when Wall Thickness is changed. So it "follows" Wall Thickness (reads the same text)
-    // until another is typed. What is saved is the two plain values below; the dialog and scripts use End Thickness.
+    // End Thickness: how thick a closed end is, the outer wall's and every inner wall's alike. Whether it has a
+    // value of its own is a state of its own (EndFollows), never worked out from what the texts happen to read:
+    // empty, it follows Wall Thickness (and reads what that comes to); typed, it stays what was typed, also when
+    // that equals the wall. What is saved is the two plain values below; the dialog and scripts use End Thickness.
 
     /// <summary>The end thickness as last typed (saved; while <see cref="EndFollows"/> it is kept the same as Wall Thickness).</summary>
     public Expr EndOwn { get; set; } = "2 mm";
-    /// <summary>True while no end thickness of its own has been typed: a closed end is then as thick as the wall (saved).</summary>
+    /// <summary>True while no end thickness of its own has been typed: closed ends are then as thick as the outer wall (saved).</summary>
     public bool EndFollows { get; set; } = true;
 
     [System.Text.Json.Serialization.JsonIgnore]
-    [Prop("End Thickness", Subtype = PropSubtype.Distance, Order = 13, ShowIf = "Hollow&Ends!=OpenBoth", Description = "How thick a closed end is. Until one is typed it is the same as Wall Thickness (and an inner wall's closed end as thick as that wall).")]
+    [Prop("End Thickness", Subtype = PropSubtype.Distance, Order = 13, ShowIf = "Hollow&Ends!=OpenBoth", Description = "How thick every closed end is, the inner walls' too. Left empty it follows Wall Thickness; a typed thickness stays as typed.")]
     public Expr EndThickness
     {
         get
@@ -573,6 +574,9 @@ public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
         set { EndOwn = value; EndFollows = false; }
     }
 
+    public bool? Following(string propertyName) => propertyName == nameof(EndThickness) ? EndFollows : null;
+    public void Follow(string propertyName) { if (propertyName == nameof(EndThickness)) EndFollows = true; }
+
     [Prop("Inner Walls", Order = 14, ShowIf = "Hollow", Description = InnerWallList.Help)]
     public string InnerWalls { get; set; } = "";
 
@@ -583,7 +587,7 @@ public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
         {
             if (!Hollow) return null;
             var notes = new List<string>();
-            if (Ends != CylinderEnds.OpenBoth && (EndFollows || EndOwn.Text == WallThickness.Text))
+            if (Ends != CylinderEnds.OpenBoth && EndFollows)
                 notes.Add($"End Thickness is the same as Wall Thickness ({WallThickness.Text}) until another is typed.");
             if (InnerWallList.Note(InnerWalls, Operation) is { } walls) notes.Add(walls);
             return notes.Count == 0 ? null : string.Join(" ", notes);
@@ -599,8 +603,8 @@ public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
         var b = h < 0 ? f.Offset(h) : f;
         if (!Hollow) { ctx.ApplyOperation(ctx.Kernel.Cylinder(b, d / 2, Math.Abs(h)), Operation, TargetBodies); return; }
         double wall = ctx.Length(WallThickness, "Wall thickness");
-        // An End Thickness that reads the same as Wall Thickness is not one of its own (see EndThickness).
-        double? end = Ends == CylinderEnds.OpenBoth || EndFollows || EndOwn.Text == WallThickness.Text ? null : ctx.Length(EndOwn, "End thickness");
+        // End Thickness of its own only when one was typed (EndFollows says, not the texts: see EndThickness).
+        double? end = Ends == CylinderEnds.OpenBoth || EndFollows ? null : ctx.Length(EndOwn, "End thickness");
         var walls = TubeGeometry.Plan(d / 2, Math.Abs(h), wall, Ends, end, InnerWallList.Parse(InnerWalls));
         InnerWallList.Apply(ctx, walls.Select(w => TubeGeometry.Build(ctx.Kernel, b, w)).ToList(), Operation, TargetBodies);
     }

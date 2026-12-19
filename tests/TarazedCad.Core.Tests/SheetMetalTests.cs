@@ -1567,4 +1567,99 @@ public static class SheetMetalTests
         Assert.Equal(0, placed[s.Doc.Drawing.FindView("Folded")!.Value.View.Id].Geometry!.BendLines.Count);
         Assert.Equal(2, placed[view.Id].Geometry!.BendLines.Count);
     });
+
+    // ---- rules: there when a tool asks, named by the tools, followed and guarded (found using v185) ----
+
+    [Test]
+    public static void AToolThatAsksForARuleGetsOneAndNamesIt() => Kernels.ForEach((s, kernel) =>
+    {
+        // A design with no rule. A Flange made with no rule named: the design gets its starting rules, and the
+        // feature names the first (v185 left its Rule empty, and the rules came only after the feature was made).
+        Ok(s.Call("sketch.create", new { Plane = "XY" }), s);
+        Ok(s.Call("sketch.rectangle", new { X1 = 0.0, Y1 = 0.0, X2 = 100.0, Y2 = 60.0 }), s);
+        var sketch = s.ActiveSketchId!;
+        Ok(s.Call("sketch.finish"), s);
+        Ok(s.Call("select.item", new { Kind = "Profile", Key = sketch, Index = 0 }), s);
+        Assert.Equal(0, s.Doc.SheetMetalRules.Count);
+        Ok(s.Call("feature.sheet_flange", A(("name", "Plate"))), s);
+        Good(s);
+        var plate = (SheetFlangeFeature)s.Doc.Features.Last();
+        Assert.Equal(3, s.Doc.SheetMetalRules.Count);
+        Assert.Equal("Steel 1.5 mm", plate.Rule, "the Rule is never empty: it names the design's first rule");
+        Assert.True(plate.ChoicesFor(nameof(SheetFlangeFeature.Rule))!.SequenceEqual(new[] { "Steel 1.5 mm", "Aluminium 2 mm", "Stainless 1 mm" }), "the Rule field is a list of the design's rules");
+        Assert.Equal("sheet.rule", plate.ChoiceEditor(nameof(SheetFlangeFeature.Rule))!.Value.Operator, "with a button to the rules");
+        Assert.RelNear(100 * 60 * 1.5, Volume(s), Tol(kernel) * 10, "a plate of the first rule's thickness");
+        // A rule named that is not there is said, not swapped for another.
+        Ok(s.Call("select.item", new { Kind = "Profile", Key = sketch, Index = 0 }), s);
+        s.Call("feature.sheet_flange", A(("rule", "Brass"), ("name", "Other")));
+        Assert.True(s.Doc.Features.Last().Health == FeatureHealth.Error && s.Doc.Features.Last().HealthMessage!.Contains("There is no sheet metal rule named 'Brass'"), s.Doc.Features.Last().HealthMessage ?? "sound?");
+        Ok(s.Call("ed.undo"), s);
+
+        // A design saved with an empty Rule (as v185 wrote it) is the plate it was, and its Rule is named when its
+        // dialog is opened.
+        plate.Rule = "";
+        s.Recompute();
+        Good(s);
+        Assert.RelNear(100 * 60 * 1.5, Volume(s), Tol(kernel) * 10, "an empty Rule is still the first rule");
+        Assert.True(plate.OnInputs(s.Doc, s.State, InputsEvent.Opened) && plate.Rule == "Steel 1.5 mm", "opened: the Rule is named");
+
+        // The rules follow and guard every feature that names them, a Contour Flange as a Flange.
+        Ok(s.Call("sketch.create", new { Plane = "XZ" }), s);
+        Ok(s.Call("sketch.line", new { X1 = 200.0, Y1 = 30.0, X2 = 200.0, Y2 = 0.0 }), s);
+        Ok(s.Call("sketch.line", new { X1 = 200.0, Y1 = 0.0, X2 = 260.0, Y2 = 0.0 }), s);
+        var side = s.ActiveSketchId!;
+        Ok(s.Call("sketch.finish"), s);
+        Ok(s.Call("select.item", new { Kind = "Sketch", Key = side }), s);
+        Ok(s.Call("feature.sheet_contour_flange", A(("rule", "Stainless 1 mm"), ("length", "40 mm"), ("name", "Angle"))), s);
+        Good(s);
+        var angle = (SheetContourFlangeFeature)s.Doc.Features.Last();
+        Assert.True(SheetRules.Users(s.Doc, 2).Select(f => f.Name).SequenceEqual(new[] { "Angle" }) && SheetRules.Users(s.Doc, 0).Select(f => f.Name).SequenceEqual(new[] { "Plate" }));
+        Assert.Equal(0, SheetRules.Users(s.Doc, 1).Count, "nobody uses the aluminium");
+        // Renamed: the Contour Flange follows (v185 renamed only for a Flange).
+        Ok(s.Call("sheet.rule", A(("name", "Stainless 1 mm"), ("rename_to", "Inox"))), s);
+        Assert.Equal("Inox", angle.Rule);
+        Good(s);
+        // In use: it cannot be removed (v185 let a rule go that only a Contour Flange used, which then failed).
+        string said = Said(s, () => Assert.True(s.Call("sheet.rule_remove", A(("name", "Inox"))) == OpStatus.Cancelled));
+        Assert.True(said.Contains("The rule is used by Angle"), said);
+        Assert.Equal(3, s.Doc.SheetMetalRules.Count);
+        // Its thickness changed: the Contour Flange is built again from it.
+        double before = s.State.Bodies.Sum(b => s.Kernel.MassProperties(b.Shape!).Volume);
+        Ok(s.Call("sheet.rule", A(("name", "Inox"), ("thickness", "2 mm"), ("bend_radius", "2 mm"))), s);
+        Good(s);
+        Assert.True(s.State.Bodies.Sum(b => s.Kernel.MassProperties(b.Shape!).Volume) > before * 1.2, "editing a rule builds again what uses it");
+        // What may stand as a rule, in a sentence; and a name of its own for a new one.
+        Assert.Equal("Give the rule a name.", SheetRules.WhyNot(s.Doc, -1, new SheetMetalRule { Name = " " }));
+        Assert.Equal("There is already a rule named 'inox'.", SheetRules.WhyNot(s.Doc, -1, new SheetMetalRule { Name = "inox" }));
+        Assert.True(SheetRules.WhyNot(s.Doc, 2, new SheetMetalRule { Name = "Inox", Thickness = "0 mm" })!.Contains("the thickness must be more than 0"));
+        Assert.Equal(null, SheetRules.WhyNot(s.Doc, 2, new SheetMetalRule { Name = "Inox" }));
+        Assert.Equal("Rule 4", SheetRules.FreeName(s.Doc));
+    });
+
+    [Test]
+    public static void CornerGapIsTakenOffBothWallsWhereverTheRadiusComesFrom() => Kernels.ForEach((s, kernel) =>
+    {
+        // Two edges that meet at a corner of a 100 × 60 plate (rule: 2 thick, radius 2). Each wall's bend stops Corner
+        // Gap short of the other's, so a gap wider by d takes d off the end of each wall. That is so with the rule's
+        // radius and with a radius of the feature's own alike (asked after using v185, where a small gap looked as
+        // if it did nothing: with the rule's radius the opening is that radius and the gap, 2.25 mm, 2.5 mm, ...).
+        double Section(double r) => Math.PI / 4 * ((r + 2) * (r + 2) - r * r) + 2 * (20 - r - 2);
+        foreach (var (own, r) in new[] { (false, 2.0), (true, 0.5) })
+        {
+            var volumes = new List<double>();
+            foreach (var gap in new[] { "0 mm", "0.25 mm", "3 mm" })
+            {
+                s.New();
+                Plate(s);
+                var f = (SheetEdgeFlangeFeature)Flange(s, new[] { "X: 50, 0, 2", "Y: 0, 30, 2" }, ("height", "20 mm"), ("corner_gap", gap), ("rule_radius", !own), ("bend_radius", "0.5 mm"));
+                Good(s);
+                volumes.Add(Volume(s));
+                double g = double.Parse(gap.Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
+                Assert.True(f.DialogNote!.Contains($"the two walls stand {r + g:0.###} mm apart (the bend radius {r:0.###} mm and the gap {g:0.###} mm)"), f.DialogNote);
+            }
+            double tol = kernel == "mesh" ? 2e-2 : 1e-7;
+            Assert.RelNear(2 * 0.25 * Section(r), volumes[0] - volumes[1], tol, $"{(own ? "own radius" : "the rule's radius")}: a quarter of a millimetre of gap is off both walls");
+            Assert.RelNear(2 * 3 * Section(r), volumes[0] - volumes[2], tol, $"{(own ? "own radius" : "the rule's radius")}: 3 mm of gap is off both walls");
+        }
+    });
 }

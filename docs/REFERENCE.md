@@ -240,7 +240,11 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   midpoints and circle centres — a click there projects that edge into the sketch (linked) and ties the point to it, so
   a line drawn from the middle of a box edge stays there when the box changes. Drag a dimension's value to move it (the
   dimension line, leader or arc follows; one undo step), double-click it to edit; drag geometry to see what is still
-  free; Finish Sketch (Ctrl+Enter).
+  free; Finish Sketch (Ctrl+Enter). While a sketch is drawn the view is straight on to it and has no perspective, so
+  what is drawn is true to shape everywhere; leaving the sketch (Finish, or Cancel) puts the projection back as it
+  was (perspective, unless it was off already) and turns the view to an angle the result is seen from: the home
+  angle for a sketch facing up, otherwise from the side the sketch faces, a little to one side and from above.
+  Settings ▸ Interface ▸ **Sketch view** ▸ Turn only gives the older behaviour (the view only turns to face it).
 * **Model**: pick a profile and press **E** (extrude) — the distance box takes the keyboard, type and Enter
   (Enter in any value box is OK, Esc is Cancel, Tab takes the value and goes on to the next value box and Shift+Tab
   back to the one before (v86: until then Tab took the value and left the keyboard nowhere, so the next number typed
@@ -255,12 +259,73 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   along. Combine takes one Target Body (picking it moves on to Tool Bodies). When the tools are every copy a pattern or mirror makes, the Combine **follows the pattern** (v165): it takes the copies the pattern makes now, however many, so a count changed later (a parameter, a configuration) cuts or joins all of them; before, the new copies were left lying in the design and a lowered count made the Combine fail. The switch "Follow the pattern" shows in its dialog when there is a pattern to follow, and picking only some of the copies leaves the list as picked. **Split Body** splits with a sketch line
   (Fusion): lines, arcs or splines in one chain are extended straight through the bodies along the sketch's normal, and
   a closed chain (circle, rectangle) cuts out what is inside it; Splitting Tool → Plane splits with a plane instead.
+* **A Cut shows what is cutting.** With Operation **Cut** the shape doing the cutting is not in the result, so the
+  preview used to show only the hole it left. While the dialog is open with Operation at Cut, the tool is now
+  drawn see-through (red) over the preview of the result: the whole of it, also what stands outside the bodies,
+  so it can be seen being sized and placed. **Intersect** shows its tool the same way (blue). This is so for every
+  feature that has an Operation: Box, Cylinder (a hollow one's walls together as one tool), Sphere, Dome, Oval Dome, Torus,
+  Cone, Polyhedron, Coil, Extrude, Revolve, Sweep, Loft, Pipe and Route Pipe. The tool is only drawn: it cannot be
+  picked or measured and is no body of the design. With OK or Cancel it is gone; editing the feature again shows
+  it again. Join and New Body show none (their shape is in the result). It costs the preview one more display
+  mesh, the tool's, made once for each change (0.4 to 40 ms for the shapes measured, what the same shape costs
+  as a New Body).
+* **Move/Copy** (Modify, **M**, or right-click a body; `ops.feature.move(...)`): one free movement. The handles in
+  the view are the tool: arrows slide the bodies along X, Y and Z, the squares slide them in a plane, the rings turn
+  them, the dot moves them freely. The dialog is small: **Bodies**, **Create Copy**, and under them
+  * **Values**: a small button that opens the X/Y/Z Distance and X/Y/Z Angle boxes, to type a number. Dragging a
+    handle changes them whether they are shown or not; opened once, they stay open for the session.
+  * **Origin**: the point the handles sit at and the angles turn about. It is the centre of the bodies until you
+    move it. With the button down the handles (drawn orange, no rings) move the origin and the bodies stay exactly
+    where they are; or click a corner (an edge near its end), the middle of an edge, a hole or a round edge (its
+    centre) or a face (its middle), and the origin goes there, also when a handle lies across what you click. The
+    small house beside the button puts it back at the centre. The origin is kept with the move, so editing the move
+    later shows it where it was. In a script: `origin="x, y, z"` (mm, where the bodies are before the move).
+  * **Align**: a list of what lines up with what, added with **Add**. Each row has two picks: the first on a body
+    being moved, the second on a body that stays. Click a row's box, then click in the view (the moving body is
+    clicked where it is shown).
+    * **Face to Face**: a flat face lies against a flat face. **Flip**: flush instead (level, facing the same
+      way). **gap**: the distance between the two. Two round faces work as Hole to Hole.
+    * **Hole to Hole (axis to axis)**: the axis of a hole, a round face, a round edge or a straight edge lines up
+      with another's, the nearer way round; **Flip**: the other way round. The body can still slide along the axis
+      and turn about it unless another row stops that.
+    * **Point to Point**: a corner, the middle of an edge, a hole's centre or the middle of a face goes on to
+      another.
+
+    Rows are taken in order: each takes away the freedom it fixes, and the next works in what is left. Face to
+    Face, then Hole to Hole puts the hole on the hole within that plane; a second Hole to Hole can then only turn
+    the body about the first. A row that cannot be met with the rows above it says so in its own row, is left
+    unmet, and the move shows a warning; the bodies are where the rows above put them. The handles show only what
+    can still move: after Face to Face, two arrows and the square in that plane and one ring about its normal; after
+    a hole as well, the one ring. Numbers typed in Values are added within what is left.
+
+    The rows are kept with the move and worked out again whenever the model changes: move a hole in the part that
+    stays and the moved part goes with it. A pick that can no longer be found marks its row and the move, as any
+    lost face or edge does. In a script: `align="face Bracket: -Z to Plate: +Z; hole Bracket: hole near 5,5,0 to
+    Plate: hole near 20,5,0"`; rows apart by `;`, each `face A to B [flip] [offset n]`, `hole A to B [flip]` or
+    `point A to B`, a pick being `Body: +Z` (the outermost flat face facing that way), `Body: hole near x,y,z`,
+    `Body: circle near x,y,z`, `Body: edge near x,y,z [start|end]` or `Body: face near x,y,z`.
+
+    This is not ASSEMBLE > Joint. A joint is between two components and leaves a motion to drive (a hinge turns, a
+    slide slides); it is one pair of origins that fixes everything else. Align puts bodies in place inside a
+    design, with several pairs that each fix a little, and nothing moves afterwards. Use Align to put a part where
+    it belongs; use components and a joint when it has to move there.
+  * There is no Move Type any more. A design from before that holds a turn about an axis (the old **Rotate**) opens
+    and comes out exactly as it did; its dialog shows its Rotation Axis and Angle and says what it is. A script may
+    still ask for one (`type="Rotate"`, `axis=`, `angle=`).
+* **Convert to Component**: right-click a body, in the Browser or in the view, ▸ Convert to Component (the same as
+  ASSEMBLE ▸ New Component). With several bodies selected the item reads "Convert N Bodies to One Component".
 * **Cylinder** (Create): a round post (Diameter, Height). **Hollow** (as on the Dome: the Hollow box, then Wall
   Thickness) makes it a wall instead; the Diameter stays the outside. **Ends** says which ends are closed: **Open
   Both** (a tube; this is what a new hollow cylinder is), **Closed Bottom** (a cup), **Closed Top** (a cover) or
   **Closed Both** (a sealed can, hollow inside). The bottom is the lower end along the Axis and the top the upper one
-  (also with a negative Height, which hangs the cylinder below its position). A closed end is as thick as the wall until **End Thickness** is typed (the box shows only with a
-  closed end). A design saved before this opens as it was: the solid cylinder.
+  (also with a negative Height, which hangs the cylinder below its position). **End Thickness** (shown only with a closed end) is how thick every closed end is, the outer wall's and every
+  inner wall's alike. Left empty it follows Wall Thickness: the empty box shows, greyed, what it comes to, and
+  changing the wall carries the ends with it. A thickness typed into it stays as typed, also when it is the same
+  as the wall, so sweeping Wall Thickness past it changes the walls and nothing else; empty the box and it follows
+  again (in a script, `end_thickness=""`). A design saved before hollow cylinders opens as it was: the solid
+  cylinder. (A v185 design with inner walls and a closed end: there an inner wall's closed end was as thick as
+  that wall unless End Thickness was typed to something other than the wall; now it is End Thickness, so those
+  inner ends change on opening, to the outer wall's thickness or to the typed one. The outer wall is as it was.)
   **Inner Walls** (on a hollow Cylinder, Dome and Oval Dome) are more walls inside the wall: a tube in the tube, a
   cup in the cup, a dome in the dome (an igloo's layers). The dialog has a row to a wall, outermost first, with its
   **gap** (the clear space to the wall outside it) and its **thickness**, a cross to take the wall out and **Add
@@ -281,9 +346,9 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   it goes into ("Gap 2 and Thickness 2 leave no room: together they must be less than 24 mm (the radius of the
   space inside inner wall 1). With this gap, Thickness 2 must be less than 22 mm."); in a dome, below what is left
   of the tightest radius of curvature; and with closed ends the wall's own ends and the gap beyond them must fit
-  the height inside the wall outside it ("Gap 1 must be less than 12 mm: inner wall 1 has 26 mm of height inside
-  the wall outside it, for its two closed ends (1 mm each) and the gap beyond each."). An inner wall's closed end
-  is as thick as that wall, or End Thickness when that is typed. In a script the walls are one line of text, a
+  the height inside the wall outside it ("Gap 1 must be less than 11 mm: inner wall 1 has 26 mm of height inside
+  the wall outside it, for its two closed ends (2 mm each) and the gap beyond each."). An inner wall's closed end
+  is End Thickness thick, as the outer wall's is. In a script the walls are one line of text, a
   gap and a thickness in mm to a wall with ';' between walls:
   `ops.feature.cylinder(diameter="90 mm", height="60 mm", hollow=True, wall_thickness="4 mm", ends="ClosedBottom",
   end_thickness="6 mm", inner_walls="7 3; 5 2.5")`, `ops.feature.dome(diameter="110 mm", hollow=True,
@@ -299,9 +364,22 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   every number: the shapes of dice, and a pyramid, a prism and their kin for the numbers no die has. It is placed
   like Box and Sphere (a plane and a position) and joins, cuts or makes a new body like them. The body has exactly
   the number of faces asked for, and they are true planes.
-  *Faces*: how many. *Shape*: the shapes there are with that many faces, the usual one first (the table below);
-  changing Faces keeps the shape where the new number has it (a prism stays a prism), otherwise it goes to that
-  number's usual shape. The line under the rows says what it is ("Pentagonal Trapezohedron: 10 faces.").
+  **The shape leads.** *Shape* is the first row and lists everything there is, whatever the number of faces:
+  **Regular Solid** (the five regular ones as one entry: Tetrahedron 4, Cube 6, Octahedron 8, Dodecahedron 12,
+  Icosahedron 20), the five families **Pyramid**, **Prism**, **Bipyramid**, **Trapezohedron**, **Antiprism**, and
+  the other named solids. *Faces*, the row under it, goes only through the numbers that shape has: dragged, it
+  steps from one of them to the next and skips the rest (a Regular Solid goes 4, 6, 8, 12, 20; a Prism every number
+  from 5 to 30; a Bipyramid or Trapezohedron the even numbers from 6; an Antiprism the even numbers from 8; a
+  Pyramid every number). Changing Faces never changes Shape. A named solid with one number (a Cuboctahedron: 14)
+  shows it, and it cannot be changed. A number typed that the shape has not goes to the nearest it has, and the
+  line under the rows says so ("There is no Prism with 4 faces (5 to 30): 5 is the nearest."); picking a Shape
+  that has not the present number does the same. That line also says what the shape is and what Faces can be
+  ("Pentagonal Trapezohedron: 10 faces. A Trapezohedron has 6, 8, 10 … 30 faces.").
+  *In a script* nothing has changed, so what was written before makes the body it made before: `faces=` alone is
+  that number's usual shape (the table below), `shape=` with it names another (`faces=14, shape="Cuboctahedron"`;
+  a pair there is not is refused: "There is no Prism with 4 faces. With 4 faces there is: Tetrahedron, Pyramid."),
+  and `shape="Regular Solid"` with 4, 6, 8, 12 or 20 is the regular solid of that number. A design keeps the
+  solid's own name (Cube) and its number, as before.
 
   | Faces | The usual shape | Also |
   |---|---|---|
@@ -903,12 +981,36 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     relief_depth=, tear_width=, rename_to=)`): the thickness, the inside radius of a bend and the K-factor (where in
     the thickness the sheet keeps its length when bent: 0 the inside face, 1 the outside) that every sheet feature of
     a body reads, and the relief cut beside a narrow flange (a rectangular notch or a tear). Rules are saved with the
-    design and listed in the Browser (double-click one to change it); each value is an expression, and `thickness`
-    and `bend_radius` are names inside a rule (`bend_radius = thickness`). Changing a rule remakes every part that
-    uses it. `ops.sheet.rule_remove(name=)` removes one that nothing uses.
+    design; each value is an expression, and `thickness` and `bend_radius` are names inside a rule
+    (`bend_radius = thickness`). Changing a rule remakes every part that uses it. `ops.sheet.rule_remove(name=)`
+    removes one that nothing uses.
+    **Changing the rules in the window.** The rules are in the Browser under **Sheet Metal Rules**, and they are
+    changed there, in place (nothing pops up). A click on a rule opens its values under its row: Name, Thickness,
+    Bend Radius, K-Factor, Bend Relief, Relief Width, Relief Depth, Tear Width, then a line saying what they come to
+    and which features use the rule ("1.5 mm thick, bend radius 1.5 mm, K-factor 0.44. Used by Plate."). A value
+    typed over is taken at once: the features that use the rule are built again (also the one in an open dialog),
+    and each change is one undo step. A new Name is followed by the features that name the rule. **Add rule**, under
+    the rows, adds one with the starting values and a name of its own ("Rule 4"); **Remove** removes the open rule.
+    What cannot be is said in a red line under the fields and nothing is changed: a value that does not work out
+    ("the K-factor must lie between 0 (the inside face) and 1 (the outside face)"), a name another rule has, and
+    removing a rule that is in use ("Steel 1.5 mm is used by Plate, so it stays. Give that feature another rule
+    first."). Three ways lead there: **SHEET METAL > Sheet Metal Rule...**, the small pencil button beside every
+    **Rule** field, and the Browser itself (in the console, `ops.sheet.rule(name="Steel 1.5 mm")` with nothing to
+    change shows that rule).
+    **A rule is there the moment a tool asks for one.** Starting Flange or Contour Flange (or the rules command) in
+    a design that has no rule gives it the three starting rules there and then (Steel 1.5 mm, Aluminium 2 mm,
+    Stainless 1 mm), so the dialog previews at once. (Cancel the tool and those rules go again with it, if they
+    were not touched: a cancelled dialog leaves the design as it was. A rule changed in the browser while a dialog
+    is open stays whatever the dialog ends with.) The tool's **Rule** field is a list of the design's rules and
+    is never empty: it shows the first rule until another is picked. (In a script `rule=` may still be left out:
+    it then names the design's first rule. No tool here starts from a body that is already there, so there is no
+    thickness to read a first rule from; the starting rules are the same three as before.)
   * **Flange** (`ops.feature.sheet_flange(rule=, side=)`): the first plate, one closed sketch outline thickened by
-    the rule's thickness. Refused: no outline, more than one, an open one (it names Contour Flange, the tool for a
-    part drawn from the side).
+    the rule's thickness. It takes one outline: in its dialog a second outline picked takes the first one's place
+    (the first is let go), with no word about one too many. The same goes for Bend's one Bend Line. Tools that take
+    several keep adding: Contour Flange's side view (its lines), Edge Flange's and Hem's edges, and the bodies of
+    Unfold, Refold and Flat Pattern. Refused: no outline, an open one (it names Contour Flange, the tool for a
+    part drawn from the side); in a script, more than one.
   * **Contour Flange** (`ops.feature.sheet_contour_flange(rule=, length=, extent=, flip_direction=, side=,
     rule_radius=, bend_radius=)`): a sheet from its SIDE VIEW, an open chain of straight sketch lines (pick the
     lines, or in a script the whole sketch). Each line is a plate, each corner a bend of the rule's radius, 1 to 179
@@ -962,8 +1064,15 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     face on it (Material Inside: the plate is cut back and the part does not grow), its inside face on it (Material
     Outside), or the bend beginning at it (Bend Outside). Along the edge it takes the whole edge, a width centred on
     it, or the edge less an offset at each end; beside a flange narrower than its edge the rule's relief is cut.
-    Several edges in one feature are flanged together: where two meet at a corner each wall stops short of the other
-    by the corner gap (an open corner), so nothing overlaps. Refused in words: a curved edge, an edge across the
+    Several edges in one feature are flanged together: where two meet at a corner each wall's bend stops short of
+    the other's by the **Corner Gap** (an open corner), so nothing overlaps; an edge that ends on a bend made before
+    stops the gap short of it too. A wall ends where its bend ends, so at a square corner the two walls stand the
+    bend radius and the gap apart, and the dialog says the figure ("At a square corner the two walls stand 1.75 mm
+    apart (the bend radius 1.5 mm and the gap 0.25 mm)."). The gap is taken off the end of each wall the same
+    whether the radius is the rule's or the feature's own; with a radius of 1.5 mm a gap of 0, 0.25 or 0.5 leaves
+    an opening of 1.5, 1.75 or 2 mm, which is easy to take for no change: for a tighter corner lower the bend
+    radius (in the rule, which can now be changed, or on the feature). The walls are not drawn out past their
+    bends to close the corner to the gap alone. Refused in words: a curved edge, an edge across the
     thickness or where a bend begins, a bevelled plate edge, a height the bend alone uses up, a wall that would run
     into the part.
   * **Flat Pattern** (`ops.feature.sheet_flat_pattern(bodies=, placement=)`): the body laid flat as a body of its
@@ -1017,7 +1126,8 @@ screw), `samples/tilt_stand.apxs` (a cradle on two screws, with a row of holes t
    sin angle). A pin or a clamp screw through both holds the angle.
 6. **The flat patterns** (*Bracket Flat Pattern*, *Arm Flat Pattern*). Select a body, Sheet Metal → Flat Pattern.
    Do it while the parts are still plain bodies. `ops.sheet.flat_report()` gives the blank's size and a line for
-   each bend; `ops.export.flat_pattern()` writes the DXF for the cutter.
+   each bend; `ops.export.flat_pattern()` writes the DXF for the cutter. In the window the export is in three places: File ▸ Export Flat Pattern (DXF)…,
+   SHEET METAL ▸ Export Flat Pattern (DXF)…, and the right-click of the Flat Pattern feature or of its flat body.
 7. **The screw, washer and nut** (*Pivot Screw*, *Washer*, *Nut*). Select the WALL of the hole (click inside the
    hole; in a script `ops.select.faces(body=, normal="cylinder", near="x, y, z")` picks the hole nearest a point)
    and Insert → Hardware. The part seats itself on the hole's axis. A hole through a sheet has two ends: if the
@@ -1087,7 +1197,7 @@ times both devices and Auto's first render. Auto's tests inject device speeds in
 | Area | Highlights |
 |---|---|
 | Sketching | lines, rectangles (2-point/center/3-point), circles, arcs, ellipses, polygons, slots, splines, points; coincident/point-on-curve/horizontal/vertical/parallel/perpendicular/tangent/equal/concentric/midpoint/collinear/symmetric/fix constraints shown with Fusion-style symbols (Show Constraints in the Sketch Palette hides them except on the selected geometry); constraint commands greyed out unless the selection can take them (the tooltip says what to select); distance/horizontal/vertical/radius/diameter/angle dimensions with expressions, drawn like Fusion's (radius leader to the arc with an arc extension past its ends, diameter through the centre, angle arc through the label) with movable value labels saved in the design; snapping to points, line and arc midpoints, curves, the sketch origin and origin axes, and model edge ends, midpoints and circle centres (projecting the edge), attached with constraints; driven dimensions (automatic when a dimension would over-constrain); DOF analysis (black = fully constrained); conflicting constraints isolated instead of failing the sketch; drag with live solve; Fusion-style value boxes while drawing (type a line's length/angle, a rectangle's width/height, a circle's or polygon's diameter: Tab switches box, Enter locks a value, typed sizes become dimensions, a click places the shape with what is typed); trim, extend, break, fillet, offset, mirror, patterns, project body edges (linked); automatic profile detection with islands |
-| Features | Extrude (distance, symmetric, two sides, through all, taper, start offset), Revolve, Sweep (twist, scale), Loft, Pipe, Route Pipe (made as one sweep along its lines and arcs by the Tarazed kernel where it is one size, untwisted and smooth from end to end, and otherwise piece by piece, the pieces joined end to end by the Tarazed kernel; round or many-sided, through a list of points in space: straight, tangent arc or arc by height and angle between them, a twist at a point, every corner rounded with a bend when the girth is kept; add or cut; bodies hidden at OK left alone; its points are rows in the dialog and dots in the view, the picked one with X/Y/Z handles to drag (the lines follow the drag; the pipe is worked out on letting go, and the same for a value dragged or typed in a point's boxes; the dialog says how long the last update took), a ring to turn its arc or twist, Ctrl+click to put it on a body (exactly on a corner, the middle of an edge, the middle of a flat face or an edge when the mouse is within a few pixels of one, with a ring showing where), and arrows to move it earlier or later in the route, the middle line and the section outlines drawn while the dialog is open), Coil, Hole (simple/counterbore/countersink, sketch points), Box/Cylinder/Sphere/Torus/Cone, Dome and Oval Dome (solid, or hollow with a constant wall and an open base), Mirror, Rectangular/Circular Pattern, Press Pull, Offset Face, Fillet & Chamfer, Shell, Draft, Combine, Split Body (sketch line or plane), Move/Copy (Free Move: X/Y/Z distances and X/Y/Z angles with an on-screen triad — arrows, plane squares, rotation rings that follow the body with a dial while turning, and the centre; Rotate: an angle about an axis), Scale (one factor, or one for each axis), Remove, Construction planes/axes/points, Insert STEP/glTF/STL/OBJ/DXF, Decals, Thread (cosmetic/modeled), tapped and clearance holes, Panel Cutout (SMA/N/TNC/D-sub/38999), Emboss/Deboss/Engrave text (planar and cylindrical), hardware library, assembly joints (rigid/revolute/slider/cylindrical/planar) with drive and limits, exploded views |
+| Features | Extrude (distance, symmetric, two sides, through all, taper, start offset), Revolve, Sweep (twist, scale), Loft, Pipe, Route Pipe (made as one sweep along its lines and arcs by the Tarazed kernel where it is one size, untwisted and smooth from end to end, and otherwise piece by piece, the pieces joined end to end by the Tarazed kernel; round or many-sided, through a list of points in space: straight, tangent arc or arc by height and angle between them, a twist at a point, every corner rounded with a bend when the girth is kept; add or cut; bodies hidden at OK left alone; its points are rows in the dialog and dots in the view, the picked one with X/Y/Z handles to drag (the lines follow the drag; the pipe is worked out on letting go, and the same for a value dragged or typed in a point's boxes; the dialog says how long the last update took), a ring to turn its arc or twist, Ctrl+click to put it on a body (exactly on a corner, the middle of an edge, the middle of a flat face or an edge when the mouse is within a few pixels of one, with a ring showing where), and arrows to move it earlier or later in the route, the middle line and the section outlines drawn while the dialog is open), Coil, Hole (simple/counterbore/countersink, sketch points), Box/Cylinder/Sphere/Torus/Cone, Dome and Oval Dome (solid, or hollow with a constant wall and an open base), Mirror, Rectangular/Circular Pattern, Press Pull, Offset Face, Fillet & Chamfer, Shell, Draft, Combine, Split Body (sketch line or plane), Move/Copy (one free movement with an on-screen triad — arrows, plane squares, rotation rings that follow the body with a dial while turning, and the centre; the numbers behind a Values button; a movable origin; Align rows: face to face, hole to hole, point to point, taken in order and kept when the model changes), Scale (one factor, or one for each axis), Remove, Construction planes/axes/points, Insert STEP/glTF/STL/OBJ/DXF, Decals, Thread (cosmetic/modeled), tapped and clearance holes, Panel Cutout (SMA/N/TNC/D-sub/38999), Emboss/Deboss/Engrave text (planar and cylindrical), hardware library, assembly joints (rigid/revolute/slider/cylindrical/planar) with drive and limits, exploded views |
 | Parameters | user parameters + every feature/sketch value as a named model parameter (`d1`, `d2`, …); unit-aware expressions (`width / 2 + 3 mm`, `sin(30 deg)`, `if(a > b, a, b)`); cycle detection |
 | Timeline | roll-back marker, step/play controls, edit any feature (rolls back to it while editing), suppress, reorder (dependency checked), rename, delete; failing features turn red and the rest still computes |
 | History | undo/redo + undo history; **persistent history of every state** (including undone branches) inside the `.apx` file, restorable any time; saves create named versions; operator journal in script syntax |

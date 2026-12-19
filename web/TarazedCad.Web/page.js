@@ -62,7 +62,7 @@ worker.onerror = e => { failed(String(e.message || 'The worker could not be load
 worker.onmessage = e => {
     const m = e.data;
     if (m.type === 'status') shell.say(m.text);
-    else if (m.type === 'progress') { shell.progress(m.loaded, m.total); if (m.total) shell.say(`Loading TarazedCad... ${(m.loaded / 1e6).toFixed(1)} of ${(m.total / 1e6).toFixed(1)} MB`); }
+    else if (m.type === 'progress') { shell.progress(m.loaded, m.total); if (m.total) shell.say(`${m.saying || 'Loading TarazedCad...'} ${(m.loaded / 1e6).toFixed(1)} of ${(m.total / 1e6).toFixed(1)} MB`); }
     else if (m.type === 'error') failed(m.text, m.saved);
     // The browser took the 3D graphics away (its graphics process restarted, or memory ran short). The pictures,
     // fonts and meshes the program had there are gone with them; it does not rebuild them: it saves the design

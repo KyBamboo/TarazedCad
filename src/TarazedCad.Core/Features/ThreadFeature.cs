@@ -16,10 +16,52 @@ public interface IPropChoices
     IReadOnlyList<string>? ChoicesFor(string propertyName);
 }
 
+/// <summary>
+/// Features with a list (<see cref="IPropChoices"/>) whose entries are kept somewhere they can be changed (a sheet
+/// metal Rule): the dialog draws a small button beside the list that runs the operator, with the chosen entry as the
+/// named argument.
+/// </summary>
+public interface IPropChoiceEditor
+{
+    (string Operator, string Argument, string Tip)? ChoiceEditor(string propertyName);
+}
+
 /// <summary>Features that show a short explanation in their command dialog (part description, table values).</summary>
 public interface IDialogNote
 {
     string? DialogNote { get; }
+}
+
+/// <summary>
+/// Features with a value that follows another until one of its own is typed (a hollow Cylinder's End Thickness
+/// follows its Wall Thickness). Whether it follows is kept as a state, not worked out from the two texts: the dialog
+/// draws a following value as an empty field showing, greyed, what it comes to; emptying the field (or setting the
+/// property to an empty text from a script) makes it follow again.
+/// </summary>
+public interface IFollowingValues
+{
+    /// <summary>Null: the property is not one that follows anything. True: it follows. False: it has a typed value of its own.</summary>
+    bool? Following(string propertyName);
+    /// <summary>Drops the property's own value: it follows again.</summary>
+    void Follow(string propertyName);
+}
+
+/// <summary>
+/// Features whose dialog has rules of its own for an input: one that is shown but cannot be changed just now, a list
+/// that shows a value under another heading, an edit the feature takes in its own way (the Polyhedron's Shape
+/// leads: Faces goes only through the counts the shape has). Scripts and saved designs set the properties as ever.
+/// </summary>
+public interface IDialogRules
+{
+    /// <summary>True when the dialog shows this input but it cannot be changed (a Cuboctahedron's Faces is 14).</summary>
+    bool DialogLocked(string propertyName);
+    /// <summary>What a list shows as chosen for this input, where that is not the value itself; null: the value.</summary>
+    string? DialogShown(string propertyName);
+    /// <summary>
+    /// An edit made at the dialog. True: the feature took it (in its own way). False: the property is set as usual.
+    /// <paramref name="typed"/>: the value was typed (not dragged or picked), so a change made to it is worth a word.
+    /// </summary>
+    bool DialogSet(string propertyName, object? value, bool typed);
 }
 
 public enum ThreadSide { Auto, Internal, External }

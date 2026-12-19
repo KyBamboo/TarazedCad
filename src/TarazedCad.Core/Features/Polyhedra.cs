@@ -159,6 +159,51 @@ public static class Polyhedra
         return list;
     }
 
+    // ---- the shape leads (the dialog) ----
+    // In the dialog the Shape is chosen on its own and Faces goes through the counts that shape has. The five
+    // regular solids are one entry there, "Regular Solid", whose counts are 4, 6, 8, 12 and 20: one shape of dice
+    // that Faces steps through. What is kept in a design is still the solid's own name ("Cube") and its count.
+
+    public const string RegularSolid = "Regular Solid";
+    private static readonly (int Faces, string Name)[] Regular = { (4, "Tetrahedron"), (6, "Cube"), (8, "Octahedron"), (12, "Dodecahedron"), (20, "Icosahedron") };
+
+    /// <summary>Everything the dialog's Shape list holds, whatever the count: Regular Solid, the five families, then the other named solids.</summary>
+    public static IReadOnlyList<string> Shapes { get; } = new[] { RegularSolid, Pyramid, Prism, Bipyramid, Trapezohedron, Antiprism }
+        .Concat(Named.Where(n => Regular.All(r => r.Name != n.Name)).Select(n => n.Name)).ToList();
+
+    /// <summary>The regular solid with this many faces, or null.</summary>
+    public static string? RegularOf(int faces) => Regular.Where(r => r.Faces == faces).Select(r => r.Name).FirstOrDefault();
+
+    /// <summary>What the Shape list shows for a shape as kept: Regular Solid for the five regular ones, else the shape itself.</summary>
+    public static string Listed(string shape) => Regular.Any(r => r.Name == shape) ? RegularSolid : shape;
+
+    /// <summary>The shape as kept, for an entry of the Shape list at a count it has: the regular solid of that count, else the entry itself.</summary>
+    public static string Kept(string listed, int faces) => listed == RegularSolid ? RegularOf(faces) ?? listed : listed;
+
+    /// <summary>The counts of faces an entry of the Shape list has, smallest first (one count for a named solid; none for a name not in the list).</summary>
+    public static IReadOnlyList<int> CountsOf(string listed) =>
+        listed == RegularSolid ? Regular.Select(r => r.Faces).ToList()
+        : Enumerable.Range(FewestFaces, MostFaces - FewestFaces + 1).Where(n => Offered(n).Contains(listed)).ToList();
+
+    /// <summary>The count nearest to the one wanted, of those a shape has; of two equally near, the larger.</summary>
+    public static int Nearest(IReadOnlyList<int> counts, int wanted)
+    {
+        int best = counts[0];
+        foreach (int c in counts) if (Math.Abs(c - wanted) <= Math.Abs(best - wanted)) best = c;
+        return best;
+    }
+
+    /// <summary>The counts in words, for the dialog's note: "5 to 30", "6, 8, 10 … 30", "4, 6, 8, 12 or 20".</summary>
+    public static string CountsInWords(IReadOnlyList<int> counts)
+    {
+        if (counts.Count == 1) return counts[0].ToString();
+        int step = counts[1] - counts[0];
+        bool even = Enumerable.Range(1, counts.Count - 1).All(i => counts[i] - counts[i - 1] == step);
+        if (even && step == 1) return $"{counts[0]} to {counts[^1]}";
+        if (even && counts.Count > 4) return $"{counts[0]}, {counts[1]}, {counts[2]} … {counts[^1]}";
+        return string.Join(", ", counts.Take(counts.Count - 1)) + " or " + counts[^1];
+    }
+
     /// <summary>True for the shapes that have an axis and can be stretched along it.</summary>
     public static bool HasAxis(string shape) => shape is Pyramid or Prism or Bipyramid or Trapezohedron or Antiprism;
 

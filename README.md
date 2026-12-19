@@ -24,6 +24,15 @@ own computer. Nothing is uploaded anywhere, and there is no account.
 
 ![TarazedCad in a browser](docs/images/web_browser.png)
 
+## Download for Windows
+
+The Windows program is on the [Releases page](https://github.com/KyBamboo/TarazedCad/releases): unzip `TarazedCad-<version>-win-x64.zip` anywhere
+and run `TarazedCad.exe`. Nothing is installed, and nothing else is needed. On Linux, build it (below).
+
+[Code signing policy](CODE_SIGNING.md): the Windows releases are to be signed through SignPath Foundation's free
+open-source programme. The application is pending; until it is approved, Windows may warn before it opens the
+program.
+
 ## What it does
 
 - **Sketching** with a constraint solver: lines, arcs, circles, ellipses, slots, splines, polygons; coincident,

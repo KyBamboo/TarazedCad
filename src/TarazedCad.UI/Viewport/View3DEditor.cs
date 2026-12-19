@@ -92,13 +92,14 @@ public sealed partial class View3DEditor : Editor
     }
 
     /// <summary>The camera and display of one tab, kept while another is in front.</summary>
-    private sealed record TabView(Vec3d Target, double Distance, Quatd Rotation, bool Orthographic, double FovY, DisplayMode Mode, bool FirstFit);
+    private sealed record TabView(Vec3d Target, double Distance, Quatd Rotation, bool Orthographic, double FovY, DisplayMode Mode, bool FirstFit,
+        bool SketchView, bool SketchWasParallel, Frame3d SketchFrame);
 
     public override object? SaveTabState()
     {
         // (A view that was still turning is kept where it was going: the animation is not carried over.)
         Camera.Finish();
-        return new TabView(Camera.Target, Camera.Distance, Camera.Rotation, Camera.Orthographic, Camera.FovY, Mode, _firstFit);
+        return new TabView(Camera.Target, Camera.Distance, Camera.Rotation, Camera.Orthographic, Camera.FovY, Mode, _firstFit, _sketchView, _sketchWasParallel, _sketchFrame);
     }
 
     public override void RestoreTabState(object? state)
@@ -109,12 +110,15 @@ public sealed partial class View3DEditor : Editor
             Camera.Target = v.Target; Camera.Distance = v.Distance; Camera.Rotation = v.Rotation;
             Camera.Orthographic = v.Orthographic; Camera.FovY = v.FovY;
             Mode = v.Mode; _firstFit = v.FirstFit;
+            // (A sketch being drawn in that tab: its view, and what to go back to when it is left, are that tab's.)
+            _sketchView = v.SketchView; _sketchWasParallel = v.SketchWasParallel; _sketchFrame = v.SketchFrame;
         }
         else
         {
             // A tab shown for the first time: the home view, fitted to the design once its bodies are there.
             Camera.Rotation = ViewCamera.IsoRotation();
             _firstFit = true;
+            _sketchView = false;
         }
         // Everything tied to the design that was in front is let go: the tool in hand, what the mouse was over, the
         // selection the overlays ask, the navigation in progress.
@@ -185,16 +189,59 @@ public sealed partial class View3DEditor : Editor
 
     // ---------------- sketch mode ----------------
 
+    // The view a sketch is drawn in: straight on to its plane and with no perspective (what is drawn is then true to
+    // shape everywhere, not only at the middle of the view). Leaving the sketch, by Finish or by Cancel, the
+    // projection goes back to what it was before and the view turns to an angle the result can be seen from. With
+    // the preference off (Settings > Interface > Sketch view) the view only turns to face the plane, as it used to.
+    private bool _sketchView, _sketchWasParallel;
+    private Frame3d _sketchFrame = Frame3d.XY;
+
     public void EnterSketch(string id)
     {
         _tools?.SetTool(SketchTool.Select);
         RefreshSketchStatus();
         // Look at the sketch plane (Fusion does this automatically).
-        if (Wb.Session.State.Sketches.TryGetValue(id, out var sk)) LookAt(sk.Frame);
+        if (Wb.Session.State.Sketches.TryGetValue(id, out var sk))
+        {
+            LookAt(sk.Frame);
+            _sketchFrame = sk.Frame;
+            if (Wb.Prefs.SketchFlatView)
+            {
+                // (From one sketch straight into another: what is remembered is the projection before the first.)
+                if (!_sketchView) _sketchWasParallel = Camera.Orthographic;
+                _sketchView = true;
+                Camera.Orthographic = true;
+            }
+        }
         _dirty = true;
     }
 
-    public void ExitSketch() { _tools?.SetTool(SketchTool.Select); _dirty = true; }
+    public void ExitSketch()
+    {
+        _tools?.SetTool(SketchTool.Select);
+        if (_sketchView)
+        {
+            _sketchView = false;
+            Camera.Orthographic = _sketchWasParallel;
+            Camera.AnimateTo(AngledRotation(_sketchFrame), Camera.Target, Camera.Distance);
+            FitAll();
+        }
+        _dirty = true;
+    }
+
+    /// <summary>
+    /// The angle a sketch's result is looked at from when the sketch is left: from the side the sketch faces, turned
+    /// off to one side and up, so that depth shows. For a sketch facing up that is the home view itself.
+    /// </summary>
+    internal static Quatd AngledRotation(Frame3d sketch)
+    {
+        var n = sketch.ZDir.Normalized();
+        if (n.Z > 0.9) return ViewCamera.IsoRotation();
+        // Facing down: the home view's side, from below. Otherwise: out from the plane, to one side along it, and up.
+        if (n.Z < -0.9) return ViewCube.RotationFor(new Vec3d(1, -1, -1).Normalized());
+        var side = Vec3d.Cross(Vec3d.UnitZ, n).Normalized();
+        return ViewCube.RotationFor((n + side * 0.8 + Vec3d.UnitZ * 0.8).Normalized());
+    }
 
     public void LookAt(Frame3d f)
     {
@@ -292,11 +339,49 @@ public sealed partial class View3DEditor : Editor
 
     private IEnumerable<BodyDraw> VisibleBodies() => _bodies;
 
+    // ---- the tool of a Cut, shown while its dialog is open ----
+    // With Operation Cut (or Intersect) the body doing the cutting is not in the result, so the preview showed only
+    // the hole it left: the tool could not be seen being sized and placed. While the dialog of a feature with an
+    // Operation is open and the operation is Cut or Intersect, its tool is drawn see-through over the preview of
+    // the result. It is drawn and nothing else: not picked, not measured, not part of the view's fit. With OK or
+    // Cancel the dialog is gone and the tool with it.
+
+    private List<BodyDraw> _cutTools = new();
+    /// <summary>The tools drawn see-through this frame (for the open dialog's Cut or Intersect); empty otherwise.</summary>
+    public IReadOnlyList<BodyDraw> ToolsShown => _cutTools;
+    private static readonly Materials.PbrMaterial CutToolLook = new() { Name = "Cut tool", BaseColor = new(0.85f, 0.16f, 0.12f), Roughness = 0.6f };
+    private static readonly Materials.PbrMaterial IntersectToolLook = new() { Name = "Intersect tool", BaseColor = new(0.12f, 0.35f, 0.85f), Roughness = 0.6f };
+    private const float ToolOpacity = 0.28f;
+
+    /// <summary>True for a feature that has an Operation and has it at Cut or Intersect.</summary>
+    internal static bool CutsOrIntersects(Feature f) =>
+        Core.Rna.RnaStruct.For(f.GetType()).Find("Operation")?.Get(f) is FeatureOperation.Cut or FeatureOperation.Intersect;
+
+    private List<BodyDraw> ToolsOfTheOpenDialog(Core.Session.CadSession s)
+    {
+        var draws = new List<BodyDraw>();
+        if (Wb.Dialog.Session is not { IsOpen: true } open || !CutsOrIntersects(open.Feature)) return draws;
+        int n = 0;
+        foreach (var tool in s.State.Tools)
+        {
+            if (tool.FeatureId != open.Feature.Id) continue;
+            ShapeMesh mesh;
+            try { mesh = tool.Mesh(s.Kernel, s.Evaluator.Tessellation); }
+            catch (Kernel.KernelException) { continue; }
+            draws.Add(new BodyDraw
+            {
+                Key = "\u0001tool:" + n++, Mesh = mesh, World = Mat4d.Identity, Opacity = ToolOpacity, Pickable = false,
+                Material = tool.Operation == FeatureOperation.Cut ? CutToolLook : IntersectToolLook,
+            });
+        }
+        return draws;
+    }
+
     /// <summary>
     /// Builds this frame's draw lists from the evaluated state: one <see cref="BodyDraw"/> per visible body (display
     /// mesh, placement, material, selection and hover) and the origin and construction plane/axis guides.
     /// </summary>
-    private void BuildDrawLists()
+    internal void BuildDrawLists()
     {
         var s = Wb.Session;
         var doc = s.Doc;
@@ -378,6 +463,7 @@ public sealed partial class View3DEditor : Editor
             });
         }
         _bodies = list;
+        _cutTools = ToolsOfTheOpenDialog(s);
         if (_renderer != null) _renderer.Overlays = ThreadOverlays(s, list);
         // Guides: origin planes/axes when shown, construction geometry.
         var guides = new List<GuideDraw>();
@@ -473,9 +559,9 @@ public sealed partial class View3DEditor : Editor
         else _renderer.GridFrame = Frame3d.XY;
         // The target is sized in framebuffer pixels (logical size × UI scale) so the image is not resampled when
         // drawn.
-        _renderer.Render(Camera, (int)(_rect.W * scale), (int)(_rect.H * scale), _bodies, _guides, T);
+        _renderer.Render(Camera, (int)(_rect.W * scale), (int)(_rect.H * scale), _cutTools.Count == 0 ? _bodies : _bodies.Concat(_cutTools).ToList(), _guides, T);
         // Uploaded meshes still in use: every drawn mesh, and the separate pick mesh of a body in a feature dialog.
-        _renderer.Prune(_bodies.Select(b => b.Key).Concat(_bodies.Where(b => b.InputMesh != null).Select(b => b.PickKey)));
+        _renderer.Prune(_bodies.Select(b => b.Key).Concat(_bodies.Where(b => b.InputMesh != null).Select(b => b.PickKey)).Concat(_cutTools.Select(b => b.Key)));
         // The first time there are bodies, fit them into view without an animation.
         if (_firstFit && _bodies.Count > 0)
         {
@@ -868,6 +954,13 @@ public sealed partial class View3DEditor : Editor
                     var args = marker.ClickArgs?.ToDictionary(kv => kv.Key, kv => kv.Value);
                     Wb.Post(() => Wb.Call(markerOp, args));
                 }
+                // A pick a dialog's own rows are waiting for (a Move's Align rows, its origin) goes to them.
+                else if (Wb.RowPick is { } rowPick)
+                {
+                    var at = mouse;
+                    if (_hover != null) rowPick(_hover, p => Camera.Project(p) is { Visible: true } on ? (on.Screen - at).Length : double.MaxValue);
+                    Wb.RequestRedraw();
+                }
                 else ClickSelect(_hover, inp.Mods, inp.DoubleClick);
                 inp.MouseConsumed = true;
             }
@@ -1127,7 +1220,7 @@ public sealed partial class View3DEditor : Editor
     /// Inputs that take whole bodies keep to what is shown (a body moved by the preview is clicked where it is seen).
     /// </summary>
     private EvalState PickState =>
-        Wb.PickFilter is { } f && (f.Contains(SelKind.Edge) || f.Contains(SelKind.Face)) ? Wb.Session.InputState : Wb.Session.State;
+        Wb.RowPick == null && Wb.PickFilter is { } f && (f.Contains(SelKind.Edge) || f.Contains(SelKind.Face)) ? Wb.Session.InputState : Wb.Session.State;
 
     /// <summary>
     /// The origin or construction plane, of the kinds a command takes, that a ray meets first within the square the
@@ -1249,7 +1342,7 @@ public sealed partial class View3DEditor : Editor
         if (additive) sel.Toggle(item); else sel.Set(item);
     }
 
-    private IReadOnlyList<MenuEntry> ContextMenu()
+    internal IReadOnlyList<MenuEntry> ContextMenu()
     {
         var s = Wb.Session;
         var list = new List<MenuEntry>();
@@ -1278,6 +1371,9 @@ public sealed partial class View3DEditor : Editor
         if (bodies.Count > 0)
         {
             list.Add(new MenuEntry("Move/Copy", () => { s.Selection.Set(bodies.Select(b => new SelItem(SelKind.Body, b)).ToArray()); Wb.Call("feature.move", invoke: true); }, "move", "M"));
+            // A body made into a component (several picked: one component of them all), and a flat pattern written out.
+            if (Wb.ConvertToComponent(bodies) is { } convert) list.Add(convert);
+            if (Wb.ExportFlatPatternOf(bodies) is { } flat) list.Add(flat);
             list.Add(new MenuEntry("Appearance…", () => Wb.ShowAppearance(), "appearance", "A"));
             // Faces: growing the selection to a whole run or to all faces alike, and taking face paint off.
             var faces = s.Selection.OfKind(SelKind.Face).Where(i => s.State.Body(i.Key) != null).ToList();

@@ -27,13 +27,26 @@ public enum SheetLengthMode
 
 [Feature("sheet_contour_flange", "Contour Flange", Category = "Sheet Metal", Icon = "sheet_contour_flange", Order = 15,
     Description = "A sheet metal part from its side view: an open chain of straight sketch lines, each line a plate and each corner a bend.")]
-public sealed class SheetContourFlangeFeature : Feature
+public sealed class SheetContourFlangeFeature : Feature, ISheetRuleUser, IPropChoices, IPropChoiceEditor
 {
     [Prop("Side View", Subtype = PropSubtype.PathSelection, Order = -50, Description = "Straight sketch lines joined end to end, not closed: the part seen from the side. Each line is a plate, each corner a bend. The longest line is the plate the part lies on when it is laid flat.")]
     public PathRef Path { get; set; } = new();
 
-    [Prop("Rule", Description = "The sheet metal rule's name (thickness, bend radius, K-factor). Empty: the design's first rule.")]
+    [Prop("Rule", Description = "The sheet metal rule this is made by (thickness, bend radius, K-factor): one of the design's rules. The button beside it opens the rules to change them. (In a script an empty name stands for the design's first rule.)")]
     public string Rule { get; set; } = "";
+
+    // The Rule field is never empty and is a list: the design gets its starting rules the moment the tool is started,
+    // and a tool that names no rule names the first. The names are noted each time the inputs are looked at, for the
+    // dialog's list (which is asked without the design).
+    private IReadOnlyList<string> _ruleNames = Array.Empty<string>();
+    public IReadOnlyList<string>? ChoicesFor(string propertyName) => propertyName == nameof(Rule) && _ruleNames.Count > 0 ? _ruleNames : null;
+    public (string Operator, string Argument, string Tip)? ChoiceEditor(string propertyName) => propertyName == nameof(Rule) ? ("sheet.rule", "name", "Sheet metal rules: change this rule, add or remove rules") : null;
+    public override bool OnInputs(Document doc, EvalState before, InputsEvent what)
+    {
+        bool changed = SheetRules.Give(doc, this);
+        _ruleNames = doc.SheetMetalRules.Select(r => r.Name).ToList();
+        return changed;
+    }
 
     [Prop("Length", Subtype = PropSubtype.Distance, Description = "How long the part is, square to the sketch.")]
     public Expr Length { get; set; } = "50 mm";
@@ -312,7 +325,7 @@ public enum SheetBendLine
     Description = "Fold a sheet metal plate along a straight sketch line that crosses it. The sheet is conserved: the flat pattern is the plate as it was.")]
 public sealed class SheetBendFeature : Feature
 {
-    [Prop("Bend Line", Subtype = PropSubtype.PathSelection, Order = -50, Description = "One straight sketch line drawn on a plate, running right across it from edge to edge.")]
+    [Prop("Bend Line", Subtype = PropSubtype.PathSelection, Order = -50, Single = true, Description = "One straight sketch line drawn on a plate, running right across it from edge to edge. Picking another takes its place.")]
     public PathRef Line { get; set; } = new();
 
     [Prop("Angle", Subtype = PropSubtype.Angle, Description = "How far the moving side is turned out of the plate's plane: 90 stands square to it. 1 to 179 degrees.")]

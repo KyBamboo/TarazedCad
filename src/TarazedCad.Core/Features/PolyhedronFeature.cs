@@ -41,27 +41,65 @@ public enum PolyhedronSits { OnFace, Centred }
 /// booleans with balls: a flat face against a ball is cut along a circle, exactly.
 /// </summary>
 [Feature("polyhedron", "Polyhedron", Category = "Create", Icon = "polyhedron", Order = 67, Description = "A solid with 4 to 30 flat faces (dice shapes, pyramids, prisms...), its points sharp, flat, rounded, or going inward (round or flat).")]
-public sealed class PolyhedronFeature : PrimitiveFeature, IPropChoices, IDialogNote
+public sealed class PolyhedronFeature : PrimitiveFeature, IPropChoices, IDialogNote, IDialogRules
 {
     public const string AcrossPoints = "Across Points", AcrossFlats = "Across Flats", EdgeLength = "Edge Length";
 
     private int _faces = 12;
 
-    [Prop("Faces", Min = Polyhedra.FewestFaces, Max = Polyhedra.MostFaces, Description = "How many faces: 4 to 30.")]
+    // The shape leads. In the dialog Shape is chosen first, from everything there is, and Faces then goes only
+    // through the counts that shape has (see DialogSet). A script or a saved design sets the two properties below
+    // as it always did, so what was written before gives the body it gave before: a count alone is that count's
+    // usual shape.
+
+    [Prop("Shape", Description = "What kind of solid. Regular Solid is the five regular ones (4, 6, 8, 12 or 20 faces); a Pyramid, Prism, Bipyramid, Trapezohedron or Antiprism has many counts; the other named solids have one.")]
+    public string Shape { get; set; } = "Dodecahedron";
+
+    [Prop("Faces", Min = Polyhedra.FewestFaces, Max = Polyhedra.MostFaces, Description = "How many faces, of the counts this shape has: changing it steps to the next count the shape has and never changes the shape.")]
     public int Faces
     {
         get => _faces;
         set
         {
-            // A change of count keeps the shape if that count has it too (a prism stays a prism), else goes to the
-            // count's usual shape.
-            if (value != _faces && !Polyhedra.Offered(value).Contains(Shape) && Polyhedra.Offered(value).Count > 0) Shape = Polyhedra.Offered(value)[0];
+            // (From a script or a saved design, which may give the count before the shape or with none: the shape
+            // is kept if that count has it too, else it is the count's usual shape. The dialog goes by DialogSet.)
+            if (value != _faces && Same(Shape) != Same(Polyhedra.RegularSolid) && !Polyhedra.Offered(value).Contains(Shape) && Polyhedra.Offered(value).Count > 0) Shape = Polyhedra.Offered(value)[0];
             _faces = value;
         }
     }
 
-    [Prop("Shape", Description = "The shapes there are with this many faces; the first is the usual one.")]
-    public string Shape { get; set; } = "Dodecahedron";
+    /// <summary>What the dialog last had to say about a count it could not give (not saved).</summary>
+    private string? _nearestSaid;
+
+    public bool DialogLocked(string propertyName) => propertyName == nameof(Faces) && Polyhedra.CountsOf(Polyhedra.Listed(Real)).Count == 1;
+
+    public string? DialogShown(string propertyName) => propertyName == nameof(Shape) ? Polyhedra.Listed(Real) : null;
+
+    /// <summary>
+    /// The dialog's edits. Shape: the shape picked is taken, and Faces goes to the nearest count it has. Faces: the
+    /// nearest count the shape has is taken (so a drag steps through its counts and skips the others), and the shape
+    /// stays. A count that was typed and could not be given is said in the note.
+    /// </summary>
+    public bool DialogSet(string propertyName, object? value, bool typed)
+    {
+        if (propertyName != nameof(Shape) && propertyName != nameof(Faces)) return false;
+        string listed = propertyName == nameof(Shape) ? value as string ?? "" : Polyhedra.Listed(Real);
+        var counts = Polyhedra.CountsOf(listed);
+        if (counts.Count == 0) return false;
+        int wanted = propertyName == nameof(Faces) ? Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) : _faces;
+        int given = Polyhedra.Nearest(counts, wanted);
+        _nearestSaid = given == wanted || (propertyName == nameof(Faces) && !typed) ? null
+            : counts.Count == 1 ? $"{A(listed)} has {given} faces, not {wanted}."
+            : $"There is no {listed} with {wanted} faces ({Polyhedra.CountsInWords(counts)}): {given} is the nearest.";
+        _faces = given;
+        Shape = Polyhedra.Kept(listed, given);
+        return true;
+    }
+
+    private static string A(string name) => ("AEIOU".Contains(name[0]) ? "An " : "A ") + name;
+
+    /// <summary>The shape as one there is: "Regular Solid" (which a script may write, as the dialog lists it) is the regular solid of this count.</summary>
+    private string Real => Same(Shape) == Same(Polyhedra.RegularSolid) ? Polyhedra.RegularOf(Faces) ?? Shape : Shape;
 
     [Prop("Size", Subtype = PropSubtype.Distance)] public Expr Size { get; set; } = "30 mm";
 
@@ -125,7 +163,7 @@ public sealed class PolyhedronFeature : PrimitiveFeature, IPropChoices, IDialogN
 
     public IReadOnlyList<string>? ChoicesFor(string propertyName) => propertyName switch
     {
-        nameof(Shape) => Polyhedra.Offered(Faces).ToList(),
+        nameof(Shape) => Polyhedra.Shapes,
         nameof(SizeIs) => Measures(),
         nameof(PointsAppearance) => PaintChoices,
         _ => null,
@@ -149,7 +187,7 @@ public sealed class PolyhedronFeature : PrimitiveFeature, IPropChoices, IDialogN
 
     private Poly? Unit()
     {
-        try { return Polyhedra.Make(Faces, Shape, Polyhedra.HasAxis(Shape) ? Stretch : 1); }
+        try { return Polyhedra.Make(Faces, Real, Polyhedra.HasAxis(Real) ? Stretch : 1); }
         catch (ArgumentException) { return null; }
     }
 
@@ -159,8 +197,13 @@ public sealed class PolyhedronFeature : PrimitiveFeature, IPropChoices, IDialogN
         get
         {
             if (Faces < Polyhedra.FewestFaces || Faces > Polyhedra.MostFaces) return null;
-            if (!Polyhedra.Offered(Faces).Contains(Shape)) return null;
-            string note = $"{Polyhedra.FullName(Faces, Shape)}: {Faces} faces.";
+            if (!Polyhedra.Offered(Faces).Contains(Real)) return null;
+            string note = $"{Polyhedra.FullName(Faces, Real)}: {Faces} faces.";
+            // What Faces can be with this shape; and a count that was asked for and could not be given.
+            string listed = Polyhedra.Listed(Real);
+            var counts = Polyhedra.CountsOf(listed);
+            if (counts.Count > 1) note += $" {A(listed)} has {Polyhedra.CountsInWords(counts)} faces.";
+            if (_nearestSaid != null) note += " " + _nearestSaid;
             if (Points is PolyhedronPoints.RoundedIn or PolyhedronPoints.FlatIn && (PointDepthFollows || PointDepth.Text == PointSize.Text))
                 note += $" Depth is the same as Point Size ({PointSize.Text}) until another is typed: " + (Points == PolyhedronPoints.RoundedIn ? "a ball about each point." : "each point pushed in as far as it stood out.");
             return note;
@@ -173,7 +216,7 @@ public sealed class PolyhedronFeature : PrimitiveFeature, IPropChoices, IDialogN
     {
         if (Faces < Polyhedra.FewestFaces || Faces > Polyhedra.MostFaces) throw new FeatureException($"A polyhedron here has {Polyhedra.FewestFaces} to {Polyhedra.MostFaces} faces.");
         var offered = Polyhedra.Offered(Faces);
-        var shape = offered.FirstOrDefault(o => Same(o) == Same(Shape))
+        var shape = offered.FirstOrDefault(o => Same(o) == Same(Real))
             ?? throw new FeatureException($"There is no {Shape} with {Faces} faces. With {Faces} faces there is: {string.Join(", ", offered)}.");
         double stretch = Polyhedra.HasAxis(shape) ? Stretch : 1;
         if (!(stretch >= 0.05 && stretch <= 20)) throw new FeatureException("Stretch is from 0.05 to 20 (1 is the usual proportion).");

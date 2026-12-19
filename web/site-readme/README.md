@@ -77,8 +77,8 @@ needs the internet to start.
 
 ## Desktop version and source code
 
-TarazedCad also runs as a desktop program on Windows and Linux, built from its source code. A packaged Windows
-version is coming.
+TarazedCad also runs as a desktop program on Windows and Linux, built from its source code. The Windows program is
+on the [Releases page](https://github.com/KyBamboo/TarazedCad/releases) ([Code signing policy](https://github.com/KyBamboo/TarazedCad/blob/main/CODE_SIGNING.md)).
 
 **This repository is the compiled site**: the files a browser loads from tarazedcad.com, with nothing in it to
 build. **The source code is at [github.com/KyBamboo/TarazedCad](https://github.com/KyBamboo/TarazedCad).**

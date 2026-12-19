@@ -67,6 +67,11 @@ public sealed class Preferences
     /// <summary>Seconds after the last keystroke before a value typed in a command dialog updates the preview (0 = off).</summary>
     public double LivePreviewDelay { get; set; } = 2.3;
     /// <summary>
+    /// While a sketch is drawn the view has no perspective, and when the sketch is left it goes back to the projection
+    /// it had and turns to an angle the result can be seen from. Off: entering a sketch only turns the view to face it.
+    /// </summary>
+    public bool SketchFlatView { get; set; } = true;
+    /// <summary>
     /// While the ViewCube is turned or a number is dragged up or down, hide the cursor and hold it in place, so the
     /// drag does not stop at the edge of the screen. Off = the cursor moves as usual and the drag ends at the edge.
     /// </summary>
@@ -363,6 +368,26 @@ public sealed partial class Workbench : IUiHost
         RequestRedraw();
     }
 
+    /// <summary>
+    /// The right-click item that makes bodies into a component (ASSEMBLE > New Component, where it is easier to find):
+    /// one body, or several into one component, which the item then says. Null where there is nothing to offer.
+    /// </summary>
+    public MenuEntry? ConvertToComponent(IReadOnlyList<string> bodyKeys)
+    {
+        var keys = bodyKeys.Where(k => Session.State.Body(k) is { IsReference: false }).Distinct().ToList();
+        if (keys.Count == 0 || Core.Ops.OperatorRegistry.Find("component.from_bodies") == null) return null;
+        var label = keys.Count == 1 ? "Convert to Component" : $"Convert {keys.Count} Bodies to One Component";
+        return new MenuEntry(label, () => Call("component.from_bodies", new() { ["bodies"] = keys }), "component_new", null, PollOk("component.from_bodies"));
+    }
+
+    /// <summary>The right-click item that writes a flat pattern's body out as DXF; null when none of the bodies is a Flat Pattern's.</summary>
+    public MenuEntry? ExportFlatPatternOf(IReadOnlyList<string> bodyKeys)
+    {
+        var made = bodyKeys.Select(k => Session.State.Body(k)?.CreatedBy).FirstOrDefault(id => id != null && Session.Doc.FindFeature(id) is SheetFlatPatternFeature);
+        if (made == null) return null;
+        return new MenuEntry("Export Flat Pattern (DXF)…", () => Call("export.flat_pattern", new() { ["feature"] = made }, invoke: true), "dxf_export");
+    }
+
     // ---------------- selection binding for feature dialogs ----------------
     // A feature dialog's selection inputs (Profile, Edges, Plane...) are bound to the ordinary selection: the active
     // input's kind decides what the viewport may pick (PickFilter), and each change of the selection is converted
@@ -371,15 +396,35 @@ public sealed partial class Workbench : IUiHost
     /// <summary>Selection filter currently required by the active dialog input (null = normal picking).</summary>
     public HashSet<SelKind>? PickFilter
     {
-        get => Session.ActiveModal is IModalPickOperator m ? m.PickKinds.ToHashSet() : _pickFilter;
+        get => Session.ActiveModal is IModalPickOperator m ? m.PickKinds.ToHashSet() : RowPick != null ? RowPickKinds : _pickFilter;
         private set => _pickFilter = value;
     }
     private HashSet<SelKind>? _pickFilter;
+
+    /// <summary>
+    /// A pick asked for by a dialog's own rows and not by one of its selection inputs (a Move's Align rows and its
+    /// origin): the next click on a face or an edge in the view is handed to this, with a way to tell how far (in
+    /// pixels) a world point is from where the click was. The view then picks from the design as it is shown (the
+    /// moved body where it is seen), not as it was before the feature.
+    /// </summary>
+    public Action<SelItem, Func<Mathematics.Vec3d, double>>? RowPick { get; private set; }
+    private static readonly HashSet<SelKind> RowPickKinds = new() { SelKind.Face, SelKind.Edge };
+
+    /// <summary>Starts (or, with null, ends) a pick for a dialog's own rows. Starting one lets go of the active selection input.</summary>
+    public void SetRowPick(Action<SelItem, Func<Mathematics.Vec3d, double>>? take)
+    {
+        if (take != null && Props.ActiveSelectionProp != null) { Props.ActiveSelectionProp = null; SelectionInputChanged(); }
+        if (take != null) { _syncing = true; try { Session.Selection.Clear(); } finally { _syncing = false; } }
+        RowPick = take;
+        RequestRedraw();
+    }
 
     /// <summary>Called when the active selection input changes (a chip clicked, a dialog opened or closed).</summary>
     public void SelectionInputChanged()
     {
         var p = Props.ActiveSelectionProp;
+        // (A selection input made active takes over from a pick a dialog's own rows were waiting for.)
+        if (p != null) RowPick = null;
         // What each kind of input accepts. Edge inputs are told apart from face inputs by the property name.
         PickFilter = p == null ? null : p.Meta.Subtype switch
         {
@@ -489,9 +534,18 @@ public sealed partial class Workbench : IUiHost
         if (value is List<string> left && p.Get(f) is List<string> had && left.Count < had.Count && left.All(had.Contains)
             && had.Except(left).All(k => !Session.State.HasBody(k)))
             return;
-        // A one-item input keeps the newest pick, then the dialog moves on to its next empty input.
-        bool single = p.Meta.Single && value is System.Collections.IList { Count: > 0 };
+        // A one-item input keeps the newest pick, then the dialog moves on to its next empty input. (Whatever the
+        // input holds: a body, a sketch outline, a sketch line. The pick before it is let go, with no word about
+        // one too many: SyncSelectionFromProp below takes it out of the selection too.)
+        bool single = p.Meta.Single && value is System.Collections.IList { Count: > 0 } or PathRef { CurveIds.Count: > 0 };
         if (single && value is List<string> keys && keys.Count > 1) value = new List<string> { keys[^1] };
+        if (single && value is List<ProfileRef> outlines && outlines.Count > 1) value = new List<ProfileRef> { outlines[^1] };
+        if (single && value is PathRef lines && lines.CurveIds.Count + lines.Edges.Count > 1)
+        {
+            // The newest sketch curve picked (of whichever sketch: BuildPath keeps to the first sketch's).
+            var newest = sel.LastOrDefault(i => i.Kind == SelKind.SketchCurve);
+            if (newest != null) value = new PathRef { SketchId = newest.Key, CurveIds = new List<int> { newest.Index } };
+        }
         p.Set(f, value);
         edit.Preview();
         if (!single) return;
@@ -575,6 +629,14 @@ public sealed partial class Workbench : IUiHost
         (_editors[SpaceType.Browser] as Editors.BrowserEditor)?.ExpandDocumentSettings(section);
         RequestRedraw();
     }
+    /// <summary>The sheet metal rules are a node of the Browser, changed in place: switch there, open it, and show the named rule's values.</summary>
+    public void ShowSheetRules(string? name)
+    {
+        if (Workspace != Workspace.Design) Workspace = Workspace.Design;
+        Prefs.LeftEditor = SpaceType.Browser;
+        (_editors[SpaceType.Browser] as Editors.BrowserEditor)?.ExpandSheetRules(name);
+        RequestRedraw();
+    }
     public void ShowProperties() { Prefs.RightDockOpen = true; Prefs.RightEditor = SpaceType.Properties; RequestRedraw(); }
     /// <summary>
     /// Opens the Appearance section of the selected body's properties (A, the context menus, the Render toolbar). The
@@ -612,6 +674,12 @@ public sealed partial class Workbench : IUiHost
         };
         if (f is ProfileFeature pf && pf.Profiles.Count > 0)
             list.Add(new("Edit Profile Sketch", () => Call("sketch.edit", new() { ["sketch"] = pf.Profiles[0].SketchId }), "sketch"));
+        // A Flat Pattern: written out as DXF from here (the same command as File > Export and SHEET METAL have), and its report.
+        if (f is SheetFlatPatternFeature)
+        {
+            list.Add(new("Export Flat Pattern (DXF)…", () => Call("export.flat_pattern", new() { ["feature"] = f.Id }, invoke: true), "dxf_export"));
+            list.Add(new("Flat Pattern Report", () => Call("sheet.flat_report", new() { ["feature"] = f.Id }), "sheet_flat_pattern"));
+        }
         // Feature-specific commands (a KiCad board's Update from File).
         if (f is IFeatureCommands fc)
             foreach (var (label, op, icon) in fc.Commands) list.Add(new(label, () => Call(op, new() { ["feature"] = f.Id }), icon));

@@ -100,7 +100,7 @@
   <pre id="detail" hidden></pre>
   <button id="reload" type="button" hidden>Reload the page</button>
   <p class="about">Free and easy 3D CAD. This page is the whole program: it runs in your browser. Your files stay on your computer and nothing is uploaded.
-    <a href="about/">About TarazedCad</a> &middot; <a id="source" target="_blank" rel="noopener">Source code</a> &middot; MIT licence &middot; &copy; 2026 Kyle Tucker</p>
+    <a href="about/">About TarazedCad</a> &middot; <a id="source" target="_blank" rel="noopener">Source code</a> &middot; <a id="signing" target="_blank" rel="noopener">Code signing policy</a> &middot; MIT licence &middot; &copy; 2026 Kyle Tucker</p>
   <noscript><p>TarazedCad is a program written for the browser: it needs JavaScript to be allowed for this page. <a href="about/">What it is and what it does</a>.</p></noscript>
 </div>
 <div id="small" hidden>This screen is small for TarazedCad: it is drawn smaller to fit, and part of the toolbar is out of reach. A tablet held sideways or a computer shows all of it. You can still try it here.
@@ -136,6 +136,7 @@
         }
     };
     $('source').href = SOURCE;
+    $('signing').href = SOURCE + '/blob/main/CODE_SIGNING.md';
     $('reload').onclick = function () { if (shell.beforeReload) shell.beforeReload(); location.reload(); };
     window.addEventListener('error', function (e) { if (!shell.up && !shell.failed) shell.fail('TarazedCad could not start.', String(e.message || e)); });
     window.addEventListener('unhandledrejection', function (e) { if (!shell.up && !shell.failed) shell.fail('TarazedCad could not start.', String(e.reason && e.reason.stack || e.reason)); });

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- What SignPath signs in the package the Release workflow sends (.github/workflows/release.yml): the zip of
+     out/, which holds the folder TarazedCad. TarazedCad's own files are signed, and each must say it is TarazedCad
+     (the product name every assembly is built with, Directory.Build.props). The .NET runtime files beside them are
+     Microsoft's and keep Microsoft's signatures. The same text is pasted as the project's artifact configuration
+     on SignPath's site. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file-set>
+      <include path="TarazedCad/TarazedCad.exe" product-name="TarazedCad" />
+      <include path="TarazedCad/TarazedCad.*.dll" min-matches="1" max-matches="unbounded" product-name="TarazedCad" />
+      <include path="TarazedCad/TarazedCad.dll" product-name="TarazedCad" />
+      <include path="TarazedCad/addons/*.dll" min-matches="0" max-matches="unbounded" product-name="TarazedCad" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

@@ -168,8 +168,8 @@ public static class TubeGeometry
 
     /// <summary>
     /// Works out every wall of a hollow cylinder of outside radius <paramref name="r"/> and height <paramref name="h"/>
-    /// (both positive), or refuses in a sentence that says the most that fits. <paramref name="endThickness"/> null:
-    /// a closed end is as thick as its own wall.
+    /// (both positive), or refuses in a sentence that says the most that fits. Every wall's closed end is
+    /// <paramref name="endThickness"/> thick, the inner walls' as the outer one's; null: as thick as the outer wall.
     /// </summary>
     public static List<Wall> Plan(double r, double h, double wall, CylinderEnds ends, double? endThickness, IReadOnlyList<InnerWall> inner)
     {
@@ -196,13 +196,15 @@ public static class TubeGeometry
             // Open ends flush with the wall outside; closed ends the gap in from its closed ends.
             double bottom = cb ? outside.Bottom + outside.EndBottom + g : outside.Bottom;
             double top = ct ? outside.Top - outside.EndTop - g : outside.Top;
-            double e = closed == 0 ? 0 : endThickness ?? t;
+            // (One End Thickness for every wall: a cap that took its own wall's thickness would jump when the two
+            // were told apart by anything but a state.)
+            double e = e0;
             // The height it has to fit into: the inside of the wall outside it, from closed end to closed end (or to
             // the open end). Each closed end of this wall takes its own thickness and the gap beyond it. What does
             // not fit is refused with the most that does.
             double span = (outside.Top - outside.EndTop) - (outside.Bottom + outside.EndBottom);
             if (closed > 0 && !(e * closed < span - 1e-9))
-                throw new FeatureException($"{(endThickness.HasValue ? "End Thickness" : $"Thickness {n}")} must be less than {InnerWallList.Mm(span / closed)}: inner wall {n} has {InnerWallList.Mm(span)} of height inside the wall outside it, and {(closed == 2 ? "each of its two closed ends" : "its closed end")} is that thick.");
+                throw new FeatureException($"{(endThickness.HasValue ? "End Thickness" : "Wall Thickness (which End Thickness follows)")} must be less than {InnerWallList.Mm(span / closed)}: inner wall {n} has {InnerWallList.Mm(span)} of height inside the wall outside it, and {(closed == 2 ? "each of its two closed ends" : "its closed end")} is that thick.");
             if (closed > 0 && !((g + e) * closed < span - 1e-9))
                 throw new FeatureException($"Gap {n} must be less than {InnerWallList.Mm(span / closed - e)}: inner wall {n} has {InnerWallList.Mm(span)} of height inside the wall outside it, for {(closed == 2 ? $"its two closed ends ({InnerWallList.Mm(e)} each) and the gap beyond each" : $"its closed end ({InnerWallList.Mm(e)}) and the gap beyond it")}.");
             walls.Add(new Wall(outside.Inside - g, t, bottom, top, cb ? e : 0, ct ? e : 0));

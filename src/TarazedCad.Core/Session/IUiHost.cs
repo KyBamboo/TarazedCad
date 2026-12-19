@@ -45,6 +45,11 @@ public interface IUiHost
     /// workspace switcher does. False when there is no such workspace (or it is turned off). A host without a window does nothing.
     /// </summary>
     bool OpenWorkspaceNamed(string name) => false;
+    /// <summary>
+    /// Opens the design's sheet metal rules to be changed (in the browser, in place), with the named rule chosen; null:
+    /// the rule chosen before, or the first. A host without a window does nothing.
+    /// </summary>
+    void ShowSheetRules(string? name) { }
     /// <summary>Opens the properties panel (for what the selection or a command just created).</summary>
     void ShowProperties() { }
     /// <summary>Asks the user to confirm (e.g. discarding unsaved changes). Headless hosts confirm.</summary>
