@@ -162,6 +162,38 @@ public static class RefResolver
         return false;
     }
 
+    /// <summary>
+    /// A fold dimension's two view-plane points: <paramref name="q1"/> the picked edge's start, <paramref name="q2"/> the
+    /// point square across from it on the fold's bend line (both lines run the same way); and whether the fold is up.
+    /// Every fold measured from one edge starts at the same point, so they stack as baseline dimensions. False when
+    /// the edge or the bend line is gone, or they no longer run the same way (within a degree).
+    /// </summary>
+    public static bool TryFold(PlacedView pv, DrawingDimension dim, out Vec2d q1, out Vec2d q2, out bool up)
+    {
+        q1 = q2 = default; up = true;
+        if (dim.Refs.Count < 2 || pv.Geometry == null) return false;
+        var br = dim.Refs[1];
+        bool lineOk = TryLine(pv, dim.Refs[0], out var a, out var b);
+        q1 = a;
+        var pieces = pv.Geometry.BendLines.Where(l => l.Body == br.Body && l.Bend == br.Index).ToList();
+        if (pieces.Count == 0)
+        {
+            // Gone (or renumbered): the stored middle stands in, so the dimension is drawn where it was, flagged.
+            q2 = pv.Frame.Project(br.Hint);
+            return false;
+        }
+        var l0 = pieces[0];
+        up = l0.Up;
+        var u = l0.B - l0.A;
+        if (u.Length < 1e-12) return false;
+        u = u.Normalized();
+        // The foot of the edge's start on the bend line.
+        q2 = l0.A + u * Vec2d.Dot(q1 - l0.A, u);
+        var ed = b - a;
+        if (!lineOk || ed.Length < 1e-12) return false;
+        return Math.Abs(Vec2d.Cross(ed.Normalized(), u)) < Math.Sin(Math.PI / 180);
+    }
+
     /// <summary>A straight edge or silhouette as two view-plane points.</summary>
     public static bool TryLine(PlacedView pv, DimRef r, out Vec2d a, out Vec2d b)
     {
@@ -244,6 +276,9 @@ public static class SheetComposer
             int before = g.Items.Count;
             double shoulder = datumDims.Contains(dim.Id) ? Math.Max(3, 1.6 * st.TextHeight + 1) : 3;
             var r = DrawDimension(g, d, pv, dim, callouts, tag, shoulder);
+            // A dimension whose view turned or changed side and no longer shows what it measures is lost, not re-measured.
+            bool turnedAway = !DimensionAxes.StillMeasures(pv.Frame, dim);
+            if (turnedAway) r = r with { Dangling = true };
             var b = Box2d.Empty; var label = Box2d.Empty;
             for (int i = before; i < g.Items.Count; i++)
             {
@@ -259,7 +294,8 @@ public static class SheetComposer
             }
             layout.Dimensions[dim.Id] = r with { Bounds = b };
             layout.DimensionAnchors[dim.Id] = Anchors(pv, dim, st, label, shoulder);
-            if (r.Dangling) layout.Problems.Add($"Dimension {dim.Id} lost its reference ({string.Join(", ", dim.Refs)})");
+            if (turnedAway) layout.Problems.Add($"Dimension {dim.Id}: its view now shows another side, where what it measured does not lie across the sheet");
+            else if (r.Dangling) layout.Problems.Add($"Dimension {dim.Id} lost its reference ({string.Join(", ", dim.Refs)})");
         }
 
         // ---- GD&T: feature control frames, then datum feature symbols ----
@@ -323,6 +359,7 @@ public static class SheetComposer
             case DimensionKind.Horizontal:
             case DimensionKind.Vertical:
             case DimensionKind.Aligned:
+            case DimensionKind.Fold:
                 {
                     if (!Ops.DimensionPlacement.Points(pv, dim, out var p1, out var p2)) return a;
                     var e = dim.Kind switch { DimensionKind.Horizontal => new Vec2d(1, 0), DimensionKind.Vertical => new Vec2d(0, 1), _ => (p2 - p1).Length > 1e-12 ? (p2 - p1).Normalized() : new Vec2d(1, 0) };
@@ -582,6 +619,19 @@ public static class SheetComposer
                     // x or y axis, or the line between the points (aligned).
                     double value = Math.Abs(Vec2d.Dot(q2 - q1, e));
                     var label = LengthLabel(value, "");
+                    DimGraphics.Linear(g, pv.ToSheet(q1), pv.ToSheet(q2), e, dim.Offset, dim.TextShift, label, arrow, tag);
+                    return new DimResult(dim.Id, value, string.Join(" ", label.Parts.Select(p => p.Text)), !ok, Box2d.Empty);
+                }
+            case DimensionKind.Fold:
+                {
+                    // From the picked edge of the blank square across to the bend line, with the way the fold goes:
+                    // what is set on the press brake's back gauge for that fold.
+                    if (!RefResolver.TryFold(pv, dim, out var q1, out var q2, out var up)) ok = false;
+                    var e = (q2 - q1).Length > 1e-12 ? (q2 - q1).Normalized() : new Vec2d(1, 0);
+                    double value = (q2 - q1).Length;
+                    var main = DimFormat.Length(value, st, dim.Precision);
+                    if (!string.IsNullOrEmpty(dim.Text)) main = dim.Text.Replace("<>", main);
+                    var label = DimLabel.Value(dim.Prefix, main, dim.Suffix + (up ? " UP" : " DOWN"), dim.Tolerance, value * toUnits, dim.Upper, dim.Lower, dec, st, h);
                     DimGraphics.Linear(g, pv.ToSheet(q1), pv.ToSheet(q2), e, dim.Offset, dim.TextShift, label, arrow, tag);
                     return new DimResult(dim.Id, value, string.Join(" ", label.Parts.Select(p => p.Text)), !ok, Box2d.Empty);
                 }
@@ -859,7 +909,7 @@ public static class SheetComposer
         int n = 1;
         foreach (var raw in d.EffectiveNotes)
         {
-            var text = raw.Replace("{TOL}", st.ToleranceText()).Replace("{UNITS}", st.UnitName);
+            var text = raw.Replace("{TOL}", st.ToleranceText()).Replace("{UNITS}", st.UnitName).Replace("{BREAK}", st.EdgeBreak);
             var prefix = $"{n++}. ";
             var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var cur = prefix;

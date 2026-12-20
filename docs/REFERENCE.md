@@ -945,6 +945,25 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   revision) of the active configuration, shows the configuration's name, and expands field codes such as
   `{partnumber}-1`. Export to vector PDF (1:1 paper scale, line weights, dashes, selectable text) and layered DXF.
   `ops.drawing.*`; see `samples/house.apxs` and `samples/pillow_block.apxs` (GD&T, sections).
+  * **Units**: a drawing is in the design's unit (Document Settings > Units: in and ft give inches; mm, cm and m give
+    millimetres) until the sheet's properties choose one (Units: As the design, Millimeters, Inches). Dimensions,
+    the tolerance note, the edge-break note (`{BREAK}`: .008-.020 or 0.2-0.5), the UNITS box, PDF and DXF all
+    follow it. Inches and millimetres each keep their own decimals and tolerances, so switching back and forth loses
+    nothing. A drawing saved before this keeps millimetres, as it was drawn; Units > As the design brings it to the
+    design's unit. `ops.document.units(unit="in")`, `ops.drawing.settings(units="Inches")`.
+  * **The front** (a base view's properties: Side Shown, Turn with ↺ and ↻, Front Face > Pick a Face; or right-click
+    the view: Pick the Front Face, Turn Left 90°, Turn Right 90°): any of the six sides, or a flat face clicked on
+    the view, becomes the front, and Turn turns the picture in quarter turns. The views projected from it follow.
+    Its dimensions keep what still lies across the sheet (a horizontal one becomes vertical after a quarter turn);
+    one that now measures along the line of sight is marked LOST REF and listed. Refused in words: a click on
+    nothing, a curved face. `ops.drawing.edit_view(view=, orientation="right", turn="90", front_face=[x, y])`.
+  * **Fold dimensions** (Annotate > Fold Dimensions, or right-click a view of a flat pattern): click an edge of the
+    blank, and every fold line running along it is dimensioned from that edge, square across, nearest first, stacked
+    outside the blank, with UP or DOWN: the back-gauge setting for each fold, from the edge that goes against the
+    gauge, not from the nearest edge. Click another edge for the folds along it; a fold already dimensioned from that
+    edge is left as it is. They follow the model (a taller wall moves its fold's figure) and go to PDF and DXF.
+    Refused in words: a view with no fold lines, a click that is not on a straight edge, an edge no fold runs along,
+    an edge already done. `ops.drawing.fold_dimensions(view=, edge_at=[x, y])` (sheet mm) or `edge_point=[x, y, z]`.
 * **Configurations** (Modify → Configurations, or the selector next to the design name): one design, many variants —
   columns are configurations, and each item that varies is one line, in collapsible sections: status, part number and
   description, then user/model parameters, feature suppression, feature options (hole type, connector cutout …), body
@@ -1072,7 +1091,8 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     whether the radius is the rule's or the feature's own; with a radius of 1.5 mm a gap of 0, 0.25 or 0.5 leaves
     an opening of 1.5, 1.75 or 2 mm, which is easy to take for no change: for a tighter corner lower the bend
     radius (in the rule, which can now be changed, or on the feature). The walls are not drawn out past their
-    bends to close the corner to the gap alone. Refused in words: a curved edge, an edge across the
+    bends to close the corner to the gap alone: that needs walls whose flat part runs on past the bend, a corner
+    relief, and both laid flat in the pattern, and is not done yet. Refused in words: a curved edge, an edge across the
     thickness or where a bend begins, a bevelled plate edge, a height the bend alone uses up, a wall that would run
     into the part.
   * **Flat Pattern** (`ops.feature.sheet_flat_pattern(bodies=, placement=)`): the body laid flat as a body of its

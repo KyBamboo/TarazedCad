@@ -3,6 +3,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The C# the code is written in, on every SDK: "latest" follows whatever SDK builds it, and C# 14 (the .NET 10
+         SDK, on GitHub's machines) reads array.Reverse() as the in-place span Reverse that returns nothing. -->
     <LangVersion>12</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>

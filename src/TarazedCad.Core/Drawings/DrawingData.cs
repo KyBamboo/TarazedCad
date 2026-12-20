@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using TarazedCad.Core.Rna;
 using TarazedCad.Drafting;
@@ -11,9 +12,21 @@ public enum SheetSize { A4, A3, A2, A1, A0, AnsiA, AnsiB, AnsiC, AnsiD, AnsiE }
 public enum SheetOrientation { Landscape, Portrait }
 public enum DrawingViewKind { Base, Projected, Section, Detail }
 public enum DrawingUnits { Millimeters, Inches }
+/// <summary>
+/// The unit a drawing is drawn in: the design's display unit (inches and feet give inches, every metric unit gives
+/// millimetres), or one chosen for the drawing itself.
+/// </summary>
+public enum DrawingUnitsChoice
+{
+    [System.ComponentModel.DataAnnotations.Display(Name = "As the design")] Design,
+    Millimeters,
+    Inches,
+}
 public enum ToleranceKind { None, Symmetric, Deviation, Limits, Basic, Reference }
-public enum DimensionKind { Horizontal, Vertical, Aligned, Radius, Diameter, Angle, OrdinateX, OrdinateY, HoleCallout }
-public enum DimRefKind { Vertex, Center, Edge, Silhouette, Point }
+/// <summary>Fold: on a flat pattern, from a picked edge of the blank square across to a fold (bend) line (drawing.fold_dimensions).</summary>
+public enum DimensionKind { Horizontal, Vertical, Aligned, Radius, Diameter, Angle, OrdinateX, OrdinateY, HoleCallout, Fold }
+/// <summary>Bend: a flat pattern's bend line (Body = the flat body, Index = the bend's number in the flat pattern).</summary>
+public enum DimRefKind { Vertex, Center, Edge, Silhouette, Point, Bend }
 /// <summary>Section views (ASME Y14.3): full (one cutting plane), offset (a stepped cutting line through several features), half (half cut, half outside).</summary>
 public enum SectionType { Full, Offset, Half }
 /// <summary>Rows of a feature control frame: one; composite (one symbol over a pattern-locating and a feature-relating row); two single-segment frames stacked.</summary>
@@ -24,12 +37,26 @@ public enum FcfRows { Single, Composite, TwoSegment }
 /// block and drafting standard shared by all sheets. Views are regenerated from the model whenever it changes; dimensions
 /// refer to view geometry by body key + topological index (+ a world hint), so they follow model edits.
 /// </summary>
-public sealed class DrawingData
+public sealed class DrawingData : IJsonOnDeserialized
 {
+    public DrawingData() { _settings = new DrawingSettings { Owner = this }; }
+
+    /// <summary>The design this drawing belongs to (set by the document; not saved). Its display unit is the one a
+    /// drawing that follows the design is drawn in.</summary>
+    [JsonIgnore] public Data.Document? Owner { get; set; }
+
     public List<DrawingSheet> Sheets { get; set; } = new();
     public TitleBlockInfo TitleBlock { get; set; } = new();
-    public DrawingSettings Settings { get; set; } = new();
-    /// <summary>General notes; {TOL} and {UNITS} expand from the settings. Null = the defaults.</summary>
+    private DrawingSettings _settings;
+    public DrawingSettings Settings { get => _settings; set { _settings = value ?? new DrawingSettings(); _settings.Owner = this; } }
+
+    /// <summary>
+    /// After a file is read: a file from before the drawing could follow the design has no UnitsChoice. Such a drawing
+    /// keeps the unit it was drawn in (it reads as before) if it already had sheets or had been set to inches; one that
+    /// was never drawn follows the design from now on.
+    /// </summary>
+    void IJsonOnDeserialized.OnDeserialized() => _settings.SettleOldFile(Sheets.Count > 0);
+    /// <summary>General notes; {TOL}, {UNITS} and {BREAK} expand from the settings. Null = the defaults.</summary>
     public List<string>? Notes { get; set; }
     public int NextId { get; set; } = 1;
 
@@ -37,7 +64,7 @@ public sealed class DrawingData
     {
         "DIMENSIONS ARE IN {UNITS}.",
         "TOLERANCES UNLESS OTHERWISE SPECIFIED: {TOL}.",
-        "BREAK ALL SHARP EDGES 0.2-0.5 MAX. REMOVE ALL BURRS.",
+        "BREAK ALL SHARP EDGES {BREAK} MAX. REMOVE ALL BURRS.",
         "INTERPRET DRAWING PER ASME Y14.5-2018.",
     };
 
@@ -123,20 +150,76 @@ public sealed class DrawingData
 public sealed class DrawingSettings
 {
     [Prop("Projection", Description = "Third angle (ASME, US) or first angle (ISO).")] public ProjectionAngle Projection { get; set; } = ProjectionAngle.Third;
-    [Prop("Units")] public DrawingUnits Units { get; set; } = DrawingUnits.Millimeters;
-    [Prop("Decimals", Min = 0, Max = 6, Description = "Default decimal places of dimensions.")] public int Precision { get; set; } = 1;
+    /// <summary>The drawing this belongs to (not saved); through it the design's display unit.</summary>
+    [JsonIgnore] public DrawingData? Owner { get; set; }
+
+    // The unit. UnitsChoice is what is picked in the panel: "As the design" (the default for a new drawing) or a unit
+    // chosen for the drawing. Units is the unit the sheet is drawn in, worked out from the choice and, when it follows
+    // the design, from the design's display unit at the moment it is asked, so changing the design's unit redraws the
+    // sheet in the new one. Units is also written to the file under its old name, so earlier versions read the unit the
+    // drawing was last drawn in.
+    private DrawingUnitsChoice _unitsChoice = DrawingUnitsChoice.Design;
+    private bool _unitsChoiceRead;   // the file being read had a UnitsChoice (see SettleOldFile)
+
+    [Prop("Units", Hidden = true)]
+    public DrawingUnits Units
+    {
+        get => _unitsChoice switch
+        {
+            DrawingUnitsChoice.Inches => DrawingUnits.Inches,
+            DrawingUnitsChoice.Millimeters => DrawingUnits.Millimeters,
+            _ => FromDesignUnit(Owner?.Owner?.DisplayLengthUnit),
+        };
+        // Setting a unit chooses it (scripts, older code, and a file's "Units" until its UnitsChoice is read).
+        set => _unitsChoice = value == DrawingUnits.Inches ? DrawingUnitsChoice.Inches : DrawingUnitsChoice.Millimeters;
+    }
+
+    [Prop("Units", Description = "As the design: the design's display unit (inches or feet give inches, millimetres for the metric units). Or a unit for this drawing alone.")]
+    public DrawingUnitsChoice UnitsChoice { get => _unitsChoice; set { _unitsChoice = value; _unitsChoiceRead = true; } }
+
+    /// <summary>The drawing unit for a design display unit: in and ft are drawn in inches, mm, cm and m in millimetres
+    /// (a drawing in centimetres or metres is not a drafting practice; millimetres is the metric drawing unit).</summary>
+    public static DrawingUnits FromDesignUnit(string? displayUnit) =>
+        displayUnit is "in" or "ft" ? DrawingUnits.Inches : DrawingUnits.Millimeters;
+
+    /// <summary>See <see cref="DrawingData"/>: a file from before the choice existed keeps its unit when it was drawn
+    /// in (it had sheets) or was set to inches; otherwise it follows the design. A drawing kept in inches keeps the
+    /// decimals and tolerances it had (they were its inch figures).</summary>
+    internal void SettleOldFile(bool hadSheets)
+    {
+        if (_unitsChoiceRead) return;
+        // _unitsChoice is the file's "Units" (Millimeters or Inches), or Design when the file had no unit at all.
+        bool inches = _unitsChoice == DrawingUnitsChoice.Inches;
+        if (hadSheets || inches)
+        {
+            if (_unitsChoice == DrawingUnitsChoice.Design) _unitsChoice = DrawingUnitsChoice.Millimeters;   // drawn in mm then
+            if (inches) { InchPrecision = Precision; InchTol2 = Tol2; InchTol3 = Tol3; }
+        }
+        else _unitsChoice = DrawingUnitsChoice.Design;
+    }
+
+    // Decimals and general tolerances, kept for each unit: what an inch drawing shows (2.500, .XX ±.01) is not what a
+    // millimetre one does (63.5, .X ±0.1). The panel shows the rows of the unit the drawing is in.
+    [Prop("Decimals", Min = 0, Max = 6, Description = "Default decimal places of dimensions.", ShowIf = "Units=Millimeters")] public int Precision { get; set; } = 1;
+    [Prop("Decimals", Min = 0, Max = 6, Description = "Default decimal places of dimensions.", ShowIf = "Units=Inches")] public int InchPrecision { get; set; } = 3;
+    /// <summary>Default decimal places in the unit the drawing is in.</summary>
+    [JsonIgnore] public int Decimals { get => Units == DrawingUnits.Inches ? InchPrecision : Precision; set { if (Units == DrawingUnits.Inches) InchPrecision = value; else Precision = value; } }
     [Prop("Trailing Zeros", Description = "Show trailing zeros (120.0) so the number of decimals selects the general tolerance.")] public bool TrailingZeros { get; set; } = true;
     [Prop("Text Height", Subtype = PropSubtype.Distance, Min = 1, Max = 20)] public double TextHeight { get; set; } = 3.0;
     [Prop("Label Height", Subtype = PropSubtype.Distance, Min = 1, Max = 20, Description = "View labels (SECTION A-A).")] public double LabelHeight { get; set; } = 4.0;
     [Prop("Arrow Size", Subtype = PropSubtype.Distance, Min = 0.5, Max = 10)] public double ArrowSize { get; set; } = 3.0;
-    [Prop("Tolerance .X", Min = 0, Max = 100)] public double Tol1 { get; set; } = 0.1;
-    [Prop("Tolerance .XX", Min = 0, Max = 100)] public double Tol2 { get; set; } = 0.05;
-    [Prop("Tolerance .XXX", Min = 0, Max = 100)] public double Tol3 { get; set; } = 0.025;
+    [Prop("Tolerance .X", Min = 0, Max = 100, ShowIf = "Units=Millimeters")] public double Tol1 { get; set; } = 0.1;
+    [Prop("Tolerance .XX", Min = 0, Max = 100, ShowIf = "Units=Millimeters")] public double Tol2 { get; set; } = 0.05;
+    [Prop("Tolerance .XXX", Min = 0, Max = 100, ShowIf = "Units=Millimeters")] public double Tol3 { get; set; } = 0.025;
+    [Prop("Tolerance .XX", Min = 0, Max = 100, ShowIf = "Units=Inches")] public double InchTol2 { get; set; } = 0.01;
+    [Prop("Tolerance .XXX", Min = 0, Max = 100, ShowIf = "Units=Inches")] public double InchTol3 { get; set; } = 0.005;
     [Prop("Angle Tolerance (deg)", Min = 0, Max = 90)] public double AngleTol { get; set; } = 0.5;
     [Prop("Zones", Description = "Zone letters and numbers in the sheet margins.")] public bool Zones { get; set; } = true;
     [Prop("Notes Block")] public bool NotesBlock { get; set; } = true;
 
     [JsonIgnore] public string UnitName => Units == DrawingUnits.Inches ? "INCHES" : "MILLIMETERS";
+    /// <summary>The edge break of the default notes ({BREAK}): 0.2 to 0.5 mm, written in the drawing's unit.</summary>
+    [JsonIgnore] public string EdgeBreak => Units == DrawingUnits.Inches ? ".008-.020" : "0.2-0.5";
 
     /// <summary>General tolerance text: ".X ±0.1  .XX ±0.05  .XXX ±0.025  ANGLES ±0.5°".</summary>
     public string ToleranceText()
@@ -145,7 +228,7 @@ public sealed class DrawingSettings
         var parts = new List<string>();
         if (Units == DrawingUnits.Inches)
         {
-            parts.Add($".XX ±{N(Tol2).TrimStart('0')}"); parts.Add($".XXX ±{N(Tol3).TrimStart('0')}");
+            parts.Add($".XX ±{N(InchTol2).TrimStart('0')}"); parts.Add($".XXX ±{N(InchTol3).TrimStart('0')}");
         }
         else { parts.Add($".X ±{N(Tol1)}"); parts.Add($".XX ±{N(Tol2)}"); }
         parts.Add($"ANGLES ±{N(AngleTol)}°");
@@ -222,8 +305,16 @@ public sealed class DrawingView
     [Prop("Name", Subtype = PropSubtype.Name)] public string Name { get; set; } = "";
     [Prop("Kind", ReadOnly = true)] public DrawingViewKind Kind { get; set; } = DrawingViewKind.Base;
     public string? ParentId { get; set; }
-    [Prop("Orientation", Description = "Base views: front, back, top, bottom, left, right, iso, iso-left, x,y,z (toward the viewer) or view:<named view>.", ShowIf = "Kind=Base")]
+    // The side of the part a base view shows, and its turn on the sheet. Both are changed through drawing.edit_view (the
+    // panel's Side Shown and Turn rows call it), which keeps the dimensions of this view and the views hanging on it
+    // measuring what they measured; the panel therefore does not offer them as plain rows.
+    [Prop("Orientation", Hidden = true, Description = "Base views: front, back, top, bottom, left, right, iso, iso-left, x,y,z (toward the viewer) or view:<named view>.", ShowIf = "Kind=Base")]
     public string Orientation { get; set; } = "front";
+    /// <summary>Base views: the picture turned on the sheet, in degrees anticlockwise (0, 90, 180 or 270). The views
+    /// projected from it turn with it, as third-angle projection has them.</summary>
+    [Prop("Turn", Hidden = true, ShowIf = "Kind=Base")] public int Turn { get; set; }
+    /// <summary>The six sides a base view can show, in the order the panel lists them.</summary>
+    public static readonly IReadOnlyList<string> Sides = new[] { "front", "back", "top", "bottom", "left", "right" };
     /// <summary>Projected and section views: unit sheet direction from the parent to this view.</summary>
     public Vec2d ProjectDir { get; set; }
     /// <summary>Bodies shown (keys); empty = every visible body.</summary>
@@ -348,6 +439,15 @@ public sealed class DrawingDimension
     public string ViewId { get; set; } = "";
     [Prop("Kind", ReadOnly = true)] public DimensionKind Kind { get; set; }
     public List<DimRef> Refs { get; set; } = new();
+    /// <summary>
+    /// The model direction this dimension measures along (horizontal, vertical, ordinates, aligned), and the direction its
+    /// view looked from when it was made. Both are zero until the view first turns or changes side (drawing.edit_view
+    /// records them from the view as it was): from then on a dimension measures across the sheet on whichever axis its
+    /// direction now lies, and is lost (LOST REF) when the view no longer shows that direction across the sheet, rather
+    /// than measuring something else.
+    /// </summary>
+    public Vec3d Along { get; set; }
+    public Vec3d SeenFrom { get; set; }
     /// <summary>
     /// Placement (sheet mm). Linear: distance of the dimension line from the midpoint of the measured points along the
     /// normal. Radius, diameter, hole callout: leader length outside the circle. Angle: arc radius. Ordinate: baseline

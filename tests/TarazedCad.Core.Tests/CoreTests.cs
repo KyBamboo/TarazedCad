@@ -1017,7 +1017,9 @@ public static class RenderBridgeTests
         Assert.Near(bb.Max.Z, top.Origin.Z, 1e-9);
         Assert.Near((bb.Min.X + bb.Max.X) / 2 + 5, top.Origin.X, 1e-9);
         Assert.True(top.Normal.ApproxEquals(Vec3d.UnitZ, 1e-12), "top decal faces +Z");
-        Assert.True(top.Width > top.Height * 3, $"text is wide: {top.Width} × {top.Height}");
+        // Set in the system's interface font, so how wide depends on the font: Segoe UI (Windows) makes "CHIP01" 2.85 times
+        // as wide as tall, the wider Linux fonts over 3. A decal sized as a square would be 1: twice is the line of text.
+        Assert.True(top.Width > top.Height * 2, $"text is wide: {top.Width} × {top.Height}");
         Assert.True(decals[1].Normal.ApproxEquals(-Vec3d.UnitY, 1e-12), "front decal faces −Y");
         // Same decal and mesh → the cached instance comes back (the viewport keys GPU patches on it).
         Assert.True(ReferenceEquals(top, TarazedCad.Core.RenderBridge.DecalService.ForBody(s.Doc, key, mesh)[0]), "decal placement is cached");

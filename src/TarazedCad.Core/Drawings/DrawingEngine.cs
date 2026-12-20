@@ -37,7 +37,12 @@ public sealed class ViewGeometry
 }
 
 /// <summary>A stretch of a flat pattern's bend line in a drawing view (view-plane coordinates), and which way it folds.</summary>
-public sealed record ViewBendLine(Vec2d A, Vec2d B, bool Up);
+public sealed record ViewBendLine(Vec2d A, Vec2d B, bool Up, string Body = "", int Bend = -1)
+{
+    /// <summary>The bend line's middle and direction in the world (a dimension's hint).</summary>
+    public Vec3d Middle3 { get; init; }
+    public Vec3d Dir3 { get; init; }
+}
 
 /// <summary>A view placed on its sheet: scale, position and its geometry (null while it is computed for the first time).</summary>
 public sealed class PlacedView
@@ -130,7 +135,78 @@ public sealed class DrawingEngine
             var nv = _session.Doc.Views.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
             if (nv != null) return ViewFrame.FromToward(nv.Eye - nv.Target, nv.Up);
         }
-        return ViewFrame.Standard(v.Orientation) ?? ViewFrame.Standard("front")!.Value;
+        return Turned(ViewFrame.Standard(v.Orientation) ?? ViewFrame.Standard("front")!.Value, v.Turn);
+    }
+
+    /// <summary>
+    /// A frame whose picture is turned on the sheet by <paramref name="degrees"/> anticlockwise. A model point at (x, y)
+    /// in the frame lands at the turned point: x' = x cos t - y sin t, y' = x sin t + y cos t; so the frame's right and up
+    /// become right cos t - up sin t and right sin t + up cos t, and it still looks from the same side.
+    /// </summary>
+    public static ViewFrame Turned(ViewFrame f, int degrees)
+    {
+        int q = ((degrees % 360) + 360) % 360;
+        if (q == 0) return f;
+        double t = q * Math.PI / 180, c = Math.Round(Math.Cos(t), 12), s = Math.Round(Math.Sin(t), 12);
+        return new ViewFrame(f.Right * c - f.Up * s, f.Right * s + f.Up * c, f.Toward);
+    }
+
+    /// <summary>
+    /// The flat face of the view's bodies under a point of the view (view-plane coordinates, model mm): the nearest one to
+    /// the viewer, as its outward normal. Null with the reason when the point is off the part or the face there is
+    /// curved.
+    /// </summary>
+    public (Vec3d? Normal, string? Why) FlatFaceAt(DrawingData d, DrawingSheet sheet, DrawingView view, Vec2d q)
+    {
+        var v = SourceView(d, sheet, view);
+        var frame = FrameOf(d, sheet, v);
+        var bodies = BodiesOf(d, sheet, v);
+        // The line through the point along the view direction: o + Toward * s; the hit nearest the viewer has the largest s.
+        var o = frame.Unproject(q, 0);
+        double best = double.NegativeInfinity;
+        ShapeMesh? hitMesh = null; Mat4d hitWorld = Mat4d.Identity; int hitTri = -1;
+        foreach (var b in bodies)
+        {
+            var mesh = b.Mesh(_session.Kernel, _session.Evaluator.Tessellation);
+            var w = WorldOf(b);
+            for (int t = 0; t < mesh.TriangleCount; t++)
+            {
+                var a = w.TransformPoint(mesh.Positions[mesh.Indices[3 * t]]);
+                var e1 = w.TransformPoint(mesh.Positions[mesh.Indices[3 * t + 1]]) - a;
+                var e2 = w.TransformPoint(mesh.Positions[mesh.Indices[3 * t + 2]]) - a;
+                // Möller–Trumbore with the line's direction Toward (either way along it).
+                var p = Vec3d.Cross(frame.Toward, e2);
+                double det = Vec3d.Dot(e1, p);
+                if (Math.Abs(det) < 1e-14) continue;   // seen edge-on
+                var tv = o - a;
+                double u = Vec3d.Dot(tv, p) / det;
+                if (u < -1e-9 || u > 1 + 1e-9) continue;
+                var qv = Vec3d.Cross(tv, e1);
+                double vv = Vec3d.Dot(frame.Toward, qv) / det;
+                if (vv < -1e-9 || u + vv > 1 + 1e-9) continue;
+                double s = Vec3d.Dot(e2, qv) / det;
+                if (s > best) { best = s; hitMesh = mesh; hitWorld = w; hitTri = t; }
+            }
+        }
+        if (hitMesh == null) return (null, "Nothing of the part is under that point.");
+        // The face's normal from all its triangles (area-weighted); every triangle must agree for the face to be flat.
+        int face = hitMesh.TriangleFace.Count > hitTri ? hitMesh.TriangleFace[hitTri] : -1;
+        Vec3d TriNormal(int t) => Vec3d.Cross(hitWorld.TransformPoint(hitMesh.Positions[hitMesh.Indices[3 * t + 1]]) - hitWorld.TransformPoint(hitMesh.Positions[hitMesh.Indices[3 * t]]),
+                                              hitWorld.TransformPoint(hitMesh.Positions[hitMesh.Indices[3 * t + 2]]) - hitWorld.TransformPoint(hitMesh.Positions[hitMesh.Indices[3 * t]]));
+        var tris = face < 0 ? new List<int> { hitTri } : Enumerable.Range(0, hitMesh.TriangleCount).Where(t => hitMesh.TriangleFace[t] == face).ToList();
+        // Flat: every triangle faces the way the clicked one does (a curved face's normals turn, and would even cancel
+        // out over a whole cylinder, so they are compared one by one rather than summed first).
+        var clicked = TriNormal(hitTri);
+        if (clicked.Length < 1e-12) return (null, "That face has no direction to look from.");
+        clicked = clicked.Normalized();
+        var sum = Vec3d.Zero;
+        foreach (var t in tris)
+        {
+            var tn = TriNormal(t);
+            if (tn.Length > 1e-12 && Vec3d.Dot(tn.Normalized(), clicked) < 0.9999) return (null, "That face is curved: pick a flat face to make the front.");
+            sum += tn;
+        }
+        return (sum.Normalized(), null);
     }
 
     /// <summary>Section view: toward-the-viewer direction (removed side) and the sheet direction of its arrows, from the parent frame.</summary>
@@ -252,9 +328,13 @@ public sealed class DrawingEngine
                 {
                     var normal = worlds[i].TransformVector(flat.Placed.ZDir).Normalized();
                     if (Math.Abs(Vec3d.Dot(normal, frame.Toward)) < 1 - 1e-9) continue;
-                    foreach (var bend in flat.Bends)
-                        foreach (var (a, b) in bend.Pieces)
-                            bendLines.Add(new ViewBendLine(frame.Project(worlds[i].TransformPoint(flat.Placed.PointAt(a))), frame.Project(worlds[i].TransformPoint(flat.Placed.PointAt(b))), bend.Up));
+                    for (int bi = 0; bi < flat.Bends.Count; bi++)
+                        foreach (var (a, b) in flat.Bends[bi].Pieces)
+                        {
+                            Vec3d a3 = worlds[i].TransformPoint(flat.Placed.PointAt(a)), b3 = worlds[i].TransformPoint(flat.Placed.PointAt(b));
+                            bendLines.Add(new ViewBendLine(frame.Project(a3), frame.Project(b3), flat.Bends[bi].Up, bodies[i].Key, bi)
+                            { Middle3 = (a3 + b3) * 0.5, Dir3 = (b3 - a3).Length > 1e-12 ? (b3 - a3).Normalized() : Vec3d.Zero });
+                        }
                 }
         foreach (var l in bendLines) key.Append(CultureInfo.InvariantCulture, $"|b{(l.Up ? 'u' : 'd')}{l.A.X:R},{l.A.Y:R},{l.B.X:R},{l.B.Y:R}");
         var k = key.ToString();

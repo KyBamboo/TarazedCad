@@ -366,7 +366,7 @@ public static class UiRegistry
         void Dw(string group, params string[] ops) { foreach (var o in ops) AddToolbarButton("Drawing", group, o); }
         Dw("SHEET", "drawing.new_sheet");
         Dw("VIEWS", "drawing.tool_base_view", "drawing.tool_projected_view", "drawing.tool_section_view", "drawing.tool_offset_section", "drawing.tool_half_section", "drawing.tool_broken_out", "drawing.tool_detail_view");
-        Dw("ANNOTATE", "drawing.tool_dimension", "drawing.tool_hole_callout", "drawing.tool_note", "drawing.tool_feature_control", "drawing.tool_datum");
+        Dw("ANNOTATE", "drawing.tool_dimension", "drawing.tool_fold_dimensions", "drawing.tool_hole_callout", "drawing.tool_note", "drawing.tool_feature_control", "drawing.tool_datum");
         Dw("OUTPUT", "drawing.export_pdf", "drawing.export_dxf");
         AddMenuItem("file", MenuItem.Op("drawing.export_pdf"), afterOperator: "export.dxf");
         AddMenuItem("file", MenuItem.Op("drawing.export_dxf"), afterOperator: "drawing.export_pdf");

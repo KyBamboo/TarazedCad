@@ -10,7 +10,7 @@ using TarazedCad.UI.Toolkit;
 
 namespace TarazedCad.UI.Editors;
 
-public enum DrawingTool { Select, BaseView, ProjectedView, SectionView, OffsetSection, HalfSection, BrokenOut, DetailView, Dimension, HoleCallout, Note, FeatureControl, Datum }
+public enum DrawingTool { Select, BaseView, ProjectedView, SectionView, OffsetSection, HalfSection, BrokenOut, DetailView, Dimension, HoleCallout, Note, FeatureControl, Datum, PickFront, FoldDimension }
 
 /// <summary>
 /// The Drawing workspace canvas: a sheet of paper with pan (middle/right drag) and zoom (wheel), sheet tabs, selection and
@@ -63,6 +63,7 @@ public sealed class DrawingEditor : Editor
         DrawingTool.OffsetSection => "drawing.tool_offset_section", DrawingTool.HalfSection => "drawing.tool_half_section", DrawingTool.BrokenOut => "drawing.tool_broken_out",
         DrawingTool.Dimension => "drawing.tool_dimension", DrawingTool.HoleCallout => "drawing.tool_hole_callout", DrawingTool.Note => "drawing.tool_note",
         DrawingTool.FeatureControl => "drawing.tool_feature_control", DrawingTool.Datum => "drawing.tool_datum",
+        DrawingTool.FoldDimension => "drawing.tool_fold_dimensions",
         _ => null,
     };
 
@@ -86,6 +87,8 @@ public sealed class DrawingEditor : Editor
     private Rect _canvas;
     private Vec2f S(Vec2d p) => new((float)(_ox + p.X * _z), (float)(_oy - p.Y * _z));
     private Vec2d M(Vec2f s) => new((s.X - _ox) / _z, (_oy - s.Y) / _z);
+    /// <summary>Where a point of the paper (mm) is on the screen as the sheet is shown now: for clicking a spot on it.</summary>
+    public Vec2f ScreenOf(Vec2d sheetPoint) => S(sheetPoint);
 
     // ---- composed sheet cache ----
     // _g: everything to paint (curves, hatches, fills, text, each tagged with the item it belongs to);
@@ -615,6 +618,14 @@ public sealed class DrawingEditor : Editor
                     entries.Add(new MenuEntry("Broken-Out Section", () => { SetTool(DrawingTool.BrokenOut); _toolView = id; }, "drawing_broken_out"));
                 entries.Add(new MenuEntry("Detail View", () => { SetTool(DrawingTool.DetailView); _toolView = id; }, "drawing_detail"));
                 entries.Add(new MenuEntry("Overall Dimensions", () => Wb.Call("drawing.auto_dimension", new() { ["view"] = id }), "dimension"));
+                if (_layout != null && _layout.Views.TryGetValue(id, out var bendView) && bendView.Geometry is { BendLines.Count: > 0 })
+                    entries.Add(new MenuEntry("Fold Dimensions", () => SetTool(DrawingTool.FoldDimension), "dimension"));
+                if (Data.FindView(id) is { } front && front.View.Kind == DrawingViewKind.Base)
+                {
+                    entries.Add(new MenuEntry("Pick the Front Face", () => { SetTool(DrawingTool.PickFront); _toolView = id; }, "select"));
+                    entries.Add(new MenuEntry("Turn Left 90°", () => Wb.Call("drawing.edit_view", new() { ["view"] = id, ["turn"] = "+90" })));
+                    entries.Add(new MenuEntry("Turn Right 90°", () => Wb.Call("drawing.edit_view", new() { ["view"] = id, ["turn"] = "-90" })));
+                }
                 if (Data.FindView(id) is { } fv)
                     entries.Add(new MenuEntry(fv.View.HiddenLines ? "Hide Hidden Lines" : "Show Hidden Lines", () => Wb.Call("drawing.edit_view", new() { ["view"] = id, ["hidden_lines"] = !fv.View.HiddenLines }), "eye"));
                 entries.Add(MenuEntry.Separator);
@@ -667,6 +678,32 @@ public sealed class DrawingEditor : Editor
     /// means, and the last click calls the operator and ends the tool (projected views, dimensions, hole callouts and
     /// GD&amp;T stay in their tool for the next one).
     /// </summary>
+    /// <summary>
+    /// A base view's front: the side of the part it shows (the six sides, the two isometric corners and the design's named
+    /// views), its quarter turns, and a face picked in it. Every change goes through drawing.edit_view, which carries the
+    /// views projected from it along and keeps its dimensions measuring what they measured.
+    /// </summary>
+    private void FrontRows(Layout l, DrawingView v)
+    {
+        var values = DrawingView.Sides.Concat(new[] { "iso", "iso-left" }).Concat(Wb.Session.Doc.Views.Select(n => "view:" + n.Name)).ToList();
+        var labels = values.Select(o => o.StartsWith("view:", StringComparison.Ordinal) ? o[5..] + " (named view)" : o == "iso-left" ? "Isometric (Left)" : o == "iso" ? "Isometric" : char.ToUpperInvariant(o[0]) + o[1..]).ToList();
+        int cur = values.FindIndex(o => string.Equals(o, v.Orientation, StringComparison.OrdinalIgnoreCase));
+        if (cur < 0) { values.Add(v.Orientation); labels.Add("A face picked"); cur = values.Count - 1; }
+        var (_, w1) = l.PropRow("Side Shown");
+        var si = Ui.Dropdown(w1, "frontside:" + v.Id, cur, labels);
+        if (si >= 0 && si != cur) Wb.Call("drawing.edit_view", new() { ["view"] = v.Id, ["orientation"] = values[si] });
+        var (_, w2) = l.PropRow("Turn");
+        float bw = Math.Min(30f, w2.W / 3);
+        Ui.Label(new Rect(w2.X, w2.Y, w2.W - 2 * bw - 4, w2.H), $"{v.Turn}°");
+        if (Ui.Button(new Rect(w2.Right - 2 * bw - 2, w2.Y, bw, w2.H), "↺", null, ButtonStyle.Flat, tooltip: "Turn the view 90° anticlockwise", idOverride: "turnl:" + v.Id))
+            Wb.Call("drawing.edit_view", new() { ["view"] = v.Id, ["turn"] = "+90" });
+        if (Ui.Button(new Rect(w2.Right - bw, w2.Y, bw, w2.H), "↻", null, ButtonStyle.Flat, tooltip: "Turn the view 90° clockwise", idOverride: "turnr:" + v.Id))
+            Wb.Call("drawing.edit_view", new() { ["view"] = v.Id, ["turn"] = "-90" });
+        var (_, w3) = l.PropRow("Front Face");
+        if (Ui.Button(w3, "Pick a Face", "select", ButtonStyle.Normal, tooltip: "Click a flat face of the part in this view: the view then looks straight at it", idOverride: "pickfront:" + v.Id))
+        { SetTool(DrawingTool.PickFront); _toolView = v.Id; }
+    }
+
     private void ToolInput(bool over, Vec2d p)
     {
         var inp = Ui.In;
@@ -687,6 +724,27 @@ public sealed class DrawingEditor : Editor
                     _toolView = v?.Id;
                 }
                 break;
+            case DrawingTool.FoldDimension:
+                {
+                    // Click an edge of a flat blank: every fold line along it is dimensioned from it. The tool stays on
+                    // for the edge of the folds the other way.
+                    Wb.Hint = "Click the edge of the flat blank to measure the folds from (the edge set against the back gauge) · Esc ends";
+                    if (!click) break;
+                    var under = ViewUnder(p);
+                    if (under == null) break;
+                    Wb.Call("drawing.fold_dimensions", new() { ["view"] = under.View.Id, ["edge_at"] = p });
+                    break;
+                }
+            case DrawingTool.PickFront:
+                {
+                    // A click on a flat face of the part in the base view makes that face the front.
+                    var target = ToolView;
+                    Wb.Hint = target == null ? "Click the base view whose front to pick" : $"Click a flat face of the part in {target.View.Name}: the view then looks straight at it · Esc ends";
+                    if (!click) break;
+                    if (target == null) { _toolView = ViewUnder(p)?.View.Id; break; }
+                    if (Wb.Call("drawing.edit_view", new() { ["view"] = target.View.Id, ["front_face"] = p })) SetTool(DrawingTool.Select);
+                    break;
+                }
             case DrawingTool.ProjectedView:
                 {
                     var parent = ToolView;
@@ -1337,6 +1395,7 @@ public sealed class DrawingEditor : Editor
             if (sel != null && sel.StartsWith("view:", StringComparison.Ordinal) && Data.FindView(sel[5..]) is { } fv)
             {
                 l.Heading("VIEW · " + fv.View.Name.ToUpperInvariant());
+                if (fv.View.Kind == DrawingViewKind.Base) FrontRows(l, fv.View);
                 changed |= Wb.Props.DrawAll(l, fv.View, "dv:" + fv.View.Id);
                 if (_layout != null && _layout.Views.TryGetValue(fv.View.Id, out var pv) && pv.Geometry != null)
                     l.Wrapped($"{pv.Geometry.Hlr.Curves.Count} curves · hidden-line removal {pv.Geometry.Hlr.Milliseconds:F0} ms");

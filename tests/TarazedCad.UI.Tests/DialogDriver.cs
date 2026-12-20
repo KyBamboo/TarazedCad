@@ -20,10 +20,11 @@ internal sealed class DialogDriver : IDisposable
     public readonly View3DEditor View;
     public readonly Rect Screen = new(0, 0, 1440, 900);
 
-    public DialogDriver()
+    /// <param name="exact">The exact kernel (for what a mesh cannot do, such as laying sheet metal flat), else the mesh one.</param>
+    public DialogDriver(bool exact = false)
     {
         Ui = new Ui(Painter, Theme.Light);
-        Session = new CadSession(KernelFactory.CreateMeshKernel());
+        Session = new CadSession(exact ? KernelFactory.Create(KernelChoice.Auto, out _) : KernelFactory.CreateMeshKernel());
         View = new View3DEditor(null, new RoutePipeDialogTests.NoGpu());
         Wb = new Workbench(Session, Ui, new AddonWorkspaceTests.NoPlatform(), View);
         Frame(); Frame();

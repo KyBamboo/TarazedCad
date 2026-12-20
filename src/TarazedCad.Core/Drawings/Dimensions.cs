@@ -8,7 +8,7 @@ namespace TarazedCad.Core.Drawings;
 /// <summary>Number formatting of dimension values in the drawing's units.</summary>
 public static class DimFormat
 {
-    public static int Decimals(DrawingSettings s, int precision) => precision >= 0 ? precision : s.Precision;
+    public static int Decimals(DrawingSettings s, int precision) => precision >= 0 ? precision : s.Decimals;
 
     public static string Number(double v, int decimals, bool trailingZeros, bool inch)
     {

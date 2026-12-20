@@ -214,14 +214,14 @@ public sealed class DrawingTitleBlockOp : Operator
 public sealed class DrawingSettingsOp : Operator
 {
     [Prop("Projection")] public ProjectionAngle? Projection { get; set; }
-    [Prop("Units")] public DrawingUnits? Units { get; set; }
+    [Prop("Units", Description = "design (follow the design's unit), millimeters or inches.")] public DrawingUnitsChoice? Units { get; set; }
     [Prop("Decimals")] public int? Decimals { get; set; }
     [Prop("Text Height")] public double? TextHeight { get; set; }
     [Prop("Tolerance .X")] public double? Tol1 { get; set; }
     [Prop("Tolerance .XX")] public double? Tol2 { get; set; }
     [Prop("Tolerance .XXX")] public double? Tol3 { get; set; }
     [Prop("Angle Tolerance")] public double? AngleTol { get; set; }
-    [Prop("Notes", Description = "General notes, one per line (\\n); {TOL} and {UNITS} expand. \"default\" restores the defaults.")] public string? Notes { get; set; }
+    [Prop("Notes", Description = "General notes, one per line (\\n); {TOL}, {UNITS} and {BREAK} (the edge break, 0.2-0.5 mm in the unit) expand. \"default\" restores the defaults.")] public string? Notes { get; set; }
     [Prop("Zones")] public bool? Zones { get; set; }
 
     public override OpStatus Execute(OpContext ctx)
@@ -229,12 +229,14 @@ public sealed class DrawingSettingsOp : Operator
         // Only the arguments given are changed (all are nullable); limits keep text and precision legible.
         var d = ctx.Doc.Drawing; var s = d.Settings;
         if (Projection is { } p) s.Projection = p;
-        if (Units is { } u) s.Units = u;
-        if (Decimals is { } dec) s.Precision = Math.Clamp(dec, 0, 6);
+        if (Units is { } u) s.UnitsChoice = u;
+        // Decimals and the tolerances go to the unit the drawing is in now (each unit keeps its own).
+        bool inch = s.Units == DrawingUnits.Inches;
+        if (Decimals is { } dec) s.Decimals = Math.Clamp(dec, 0, 6);
         if (TextHeight is { } th) s.TextHeight = Math.Clamp(th, 1, 20);
         if (Tol1 is { } t1) s.Tol1 = t1;
-        if (Tol2 is { } t2) s.Tol2 = t2;
-        if (Tol3 is { } t3) s.Tol3 = t3;
+        if (Tol2 is { } t2) { if (inch) s.InchTol2 = t2; else s.Tol2 = t2; }
+        if (Tol3 is { } t3) { if (inch) s.InchTol3 = t3; else s.Tol3 = t3; }
         if (AngleTol is { } at) s.AngleTol = at;
         if (Zones is { } z) s.Zones = z;
         // Notes = null means "use the built-in default notes"; otherwise one note per non-empty line.
@@ -491,7 +493,9 @@ public sealed class DrawingEditViewOp : Operator
 {
     [Prop("View")] public string View { get; set; } = "";
     [Prop("Scale")] public string? Scale { get; set; }
-    [Prop("Orientation")] public string? Orientation { get; set; }
+    [Prop("Orientation", Description = "Base views: the side shown (front, back, top, bottom, left, right, iso, iso-left), x,y,z toward the viewer, or view:<named view>.")] public string? Orientation { get; set; }
+    [Prop("Turn", Description = "Base views: the picture's turn on the sheet in degrees anticlockwise (0, 90, 180, 270); +90 or -90 turns it from where it is.")] public string? Turn { get; set; }
+    [Prop("Front Face", Description = "Base views: a sheet point (mm) on a flat face of the part; the view then looks straight at that face.")] public Vec2d? FrontFace { get; set; }
     [Prop("Hidden Lines")] public bool? HiddenLines { get; set; }
     [Prop("Tangent Edges")] public bool? TangentEdges { get; set; }
     [Prop("Center Marks")] public bool? CenterMarks { get; set; }
@@ -509,11 +513,53 @@ public sealed class DrawingEditViewOp : Operator
         var (_, v) = DrawingOpsUtil.View(ctx, View);
         // An empty scale on a child view means "follow the parent's scale".
         if (Scale != null) v.Scale = string.IsNullOrWhiteSpace(Scale) && v.IsChild ? "" : DrawingScale.Format(DrawingScale.Parse(Scale));
-        if (Orientation != null)
+        if (Orientation != null || Turn != null || FrontFace != null)
         {
-            if (v.Kind != DrawingViewKind.Base) return Fail(ctx, "Only base views have an orientation.");
-            if (ViewFrame.Standard(Orientation) == null && !Orientation.StartsWith("view:", StringComparison.OrdinalIgnoreCase)) return Fail(ctx, $"Unknown orientation '{Orientation}'.");
-            v.Orientation = Orientation.Trim().ToLowerInvariant();
+            if (v.Kind != DrawingViewKind.Base) return Fail(ctx, "Only base views have an orientation: the other views follow theirs.");
+            var d = DrawingOpsUtil.D(ctx);
+            var engine = DrawingEngine.For(ctx.Session);
+            string orientation = v.Orientation; int turn = v.Turn;
+            if (FrontFace is { } at)
+            {
+                // The face under the point, seen from the view as it is: the view will look straight at it, unturned.
+                var sheet = d.Sheets.First(s => s.Views.Contains(v));
+                var placed = DrawingOpsUtil.Place(ctx, sheet);
+                if (!placed.TryGetValue(v.Id, out var pv)) return Fail(ctx, "The view is not on its sheet.");
+                var (n, why) = engine.FlatFaceAt(d, sheet, v, pv.FromSheet(at));
+                if (n is not { } normal) return Fail(ctx, why ?? "No face there.");
+                orientation = SideOf(normal); turn = 0;
+            }
+            if (Orientation != null)
+            {
+                var o = Orientation.Trim().ToLowerInvariant();
+                if (ViewFrame.Standard(o) == null && !o.StartsWith("view:", StringComparison.Ordinal)) return Fail(ctx, $"Unknown orientation '{Orientation}'.");
+                orientation = o;
+            }
+            if (Turn != null)
+            {
+                var tt = Turn.Trim();
+                if (!int.TryParse(tt.TrimStart('+'), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var deg) || deg % 90 != 0)
+                    return Fail(ctx, $"Turn '{Turn}': a quarter turn is 0, 90, 180 or 270 (or +90 / -90 from where it is).");
+                turn = ((((tt.StartsWith('+') || tt.StartsWith('-')) ? v.Turn + deg : deg) % 360) + 360) % 360;
+            }
+            // The views whose picture follows this one: it, and every view hanging on it (on any sheet).
+            var follow = new List<(DrawingSheet Sheet, DrawingView View)>();
+            void Add(DrawingView x)
+            {
+                var sh = d.Sheets.FirstOrDefault(s => s.Views.Contains(x));
+                if (sh == null || follow.Any(f => f.View == x)) return;
+                follow.Add((sh, x));
+                foreach (var s in d.Sheets) foreach (var c in s.Views.Where(c => c.ParentId == x.Id)) Add(c);
+            }
+            Add(v);
+            var before = follow.ToDictionary(f => f.View.Id, f => engine.FrameOf(d, f.Sheet, f.View));
+            v.Orientation = orientation; v.Turn = turn;
+            // Each dimension on them keeps measuring what it measured (or is marked lost when it cannot).
+            foreach (var (sh, x) in follow)
+            {
+                var after = engine.FrameOf(d, sh, x);
+                foreach (var dim in sh.Dimensions.Where(m => m.ViewId == x.Id)) DimensionAxes.Reframe(dim, before[x.Id], after);
+            }
         }
         if (HiddenLines is { } h) v.HiddenLines = h;
         if (TangentEdges is { } t) v.TangentEdges = t;
@@ -527,6 +573,15 @@ public sealed class DrawingEditViewOp : Operator
         if (HatchAngle is { } ha) v.HatchAngle = ha;
         if (Bodies != null) v.Bodies = Bodies.Select(b => SelectItemOp.ResolveKey(ctx, b)).ToList();
         return OpStatus.Finished;
+    }
+
+    /// <summary>The orientation that looks straight at a face with this outward normal: one of the six sides when the
+    /// face faces along an axis, otherwise the direction itself ("x,y,z").</summary>
+    public static string SideOf(Vec3d normal)
+    {
+        foreach (var side in DrawingView.Sides)
+            if (ViewFrame.Standard(side)!.Value.Toward.ApproxEquals(normal, 1e-6)) return side;
+        return FormattableString.Invariant($"{normal.X:R},{normal.Y:R},{normal.Z:R}");
     }
 }
 
@@ -777,6 +832,88 @@ public sealed class DrawingHoleCalloutOp : Operator
         var st = op.Execute(ctx);
         Created = op.Created;
         return st;
+    }
+}
+
+/// <summary>
+/// Fold dimensions on a flat pattern: pick a straight edge of the blank, and every fold (bend) line running along it is
+/// dimensioned from that edge, square across, with UP or DOWN: the back gauge setting for each fold at the press brake,
+/// measured from the edge that goes against the gauge. They are baseline dimensions (all from the same point on the
+/// edge), one outside the other beyond the edge's end. A blank with folds two ways is done edge by edge. A fold already
+/// measured from that edge is left as it is.
+/// </summary>
+[Operator("drawing.fold_dimensions", "Fold Dimensions", Description = "On a flat pattern seen straight on: pick an edge of the blank; every fold line along it is dimensioned from that edge (UP or DOWN), as set on the press brake's back gauge.", Icon = "dimension")]
+public sealed class DrawingFoldDimensionsOp : Operator
+{
+    [Prop("View")] public string View { get; set; } = "";
+    [Prop("Edge At", Description = "Sheet point (mm) on the edge of the blank to measure from.")] public Vec2d? EdgeAt { get; set; }
+    [Prop("Edge Point", Description = "Alternative: a world point (mm) on that edge.")] public Vec3d? EdgePoint { get; set; }
+    [Prop("Snap", Description = "Snap radius for the sheet point (mm).")] public double Snap { get; set; } = 3;
+    public List<string> Created { get; } = new();
+
+    public override OpStatus Execute(OpContext ctx)
+    {
+        var d = ctx.Doc.Drawing;
+        var (sheet, view) = DrawingOpsUtil.View(ctx, View);
+        var placed = DrawingOpsUtil.Place(ctx, sheet);
+        if (!placed.TryGetValue(view.Id, out var pv) || pv.Geometry == null) return Fail(ctx, "The view has nothing drawn yet.");
+        if (pv.Geometry.BendLines.Count == 0) return Fail(ctx, "This view shows no fold lines: a view looking straight at a flat pattern has them.");
+        var hit = EdgeAt is { } at ? DrawingSnap.Line(pv, at, Snap) : EdgePoint is { } w ? DrawingSnap.LineAt3d(pv, w) : null;
+        if (hit == null || hit.Ref.Kind != DimRefKind.Edge) return Fail(ctx, "Pick a straight edge of the blank to measure the folds from.");
+        var edge = hit.Ref;
+        if (!RefResolver.TryLine(pv, edge, out var a, out var b) || (b - a).Length < 1e-9) return Fail(ctx, "Pick a straight edge of the blank to measure the folds from.");
+        var ed = (b - a).Normalized();
+        // The folds running along the edge (within a degree), nearest the edge first; one per bend.
+        var folds = pv.Geometry.BendLines
+            .Where(l => (l.B - l.A).Length > 1e-12 && Math.Abs(Vec2d.Cross(ed, (l.B - l.A).Normalized())) < Math.Sin(Math.PI / 180))
+            .GroupBy(l => (l.Body, l.Bend)).Select(g => g.First())
+            .OrderBy(l => Math.Abs(Vec2d.Cross(ed, l.A - a))).ToList();
+        if (folds.Count == 0) return Fail(ctx, "No fold lines run along that edge: pick an edge the folds run beside.");
+        static bool SameEdge(DimRef x, DimRef y) => x.Kind == y.Kind && x.Body == y.Body && x.Index == y.Index;
+        var done = sheet.Dimensions.Where(x => x.ViewId == view.Id && x.Kind == DimensionKind.Fold && x.Refs.Count == 2 && SameEdge(x.Refs[0], edge))
+            .Select(x => (x.Refs[1].Body, x.Refs[1].Index)).ToHashSet();
+        // The dimensions stack outward from the blank. The text stands upright, so across a dimension line it takes
+        // its width (lines along the sheet's height) or its height (lines along the width). Each line goes far enough
+        // out that its text clears the blank and the line inside it, and the old ones from this edge stay where they are.
+        var st = d.Settings;
+        double h = st.TextHeight, gap = Math.Max(7, 2.4 * h);
+        double reach = 0;
+        foreach (var x in sheet.Dimensions)
+            if (x.ViewId == view.Id && x.Kind == DimensionKind.Fold && x.Refs.Count == 2 && SameEdge(x.Refs[0], edge)) reach = Math.Max(reach, Math.Abs(x.Offset));
+        double lastAcross = 0;
+        foreach (var f in folds)
+        {
+            if (done.Contains((f.Body, f.Bend))) continue;
+            var dim = new DrawingDimension
+            {
+                Id = d.NewId("dim"), ViewId = view.Id, Kind = DimensionKind.Fold,
+                Refs = { new DimRef { Kind = DimRefKind.Edge, Body = edge.Body, Index = edge.Index, Hint = edge.Hint, HintDir = edge.HintDir, HintRel = edge.HintRel },
+                         new DimRef { Kind = DimRefKind.Bend, Body = f.Body, Index = f.Bend, Hint = f.Middle3, HintDir = f.Dir3 } },
+            };
+            // Outside the blank beyond the edge's start (the blank runs from the start toward the end), each a gap
+            // further out. The dimension line sits along n = e.Perp() of its measuring direction e, so the sign of
+            // the offset is the one that points away from the edge's end.
+            RefResolver.TryFold(pv, dim, out var q1, out var q2, out _);
+            var e = (q2 - q1).Length > 1e-12 ? (q2 - q1).Normalized() : new Vec2d(-ed.Y, ed.X);
+            double side = Vec2d.Dot(e.Perp(), -ed) >= 0 ? 1 : -1;
+            RefResolver.TryFold(pv, dim, out _, out _, out var up);
+            var label = DimLabel.Value("", DimFormat.Length((q2 - q1).Length, st), up ? " UP" : " DOWN", ToleranceKind.None, 0, 0, 0, DimFormat.Decimals(st, -1), st, h);
+            var n = e.Perp();
+            double across = Math.Abs(label.Width * n.X) + Math.Abs(label.Height * n.Y) + 2 * DimGraphics.TextGap;
+            double step = reach == 0 ? Math.Max(gap, across / 2 + 2) : Math.Max(gap, (lastAcross + across) / 2);
+            reach += step;
+            lastAcross = across;
+            dim.Offset = side * reach;
+            // A fold too close to the edge for its text between the arrows: the text goes beside the edge's arrow,
+            // outside the blank, rather than beside the fold's arrow over the blank.
+            double along = Math.Abs(label.Width * e.X) + Math.Abs(label.Height * e.Y) + 2 * DimGraphics.TextGap;
+            double span = (q2 - q1).Length * pv.Scale;
+            if (along > span) dim.TextShift = -(span / 2 + st.ArrowSize + 2 + along / 2);
+            sheet.Dimensions.Add(dim);
+            Created.Add(dim.Id);
+        }
+        if (Created.Count == 0) return Fail(ctx, "Every fold along that edge is already dimensioned from it.");
+        return OpStatus.Finished;
     }
 }
 
@@ -1094,6 +1231,12 @@ public static class DimensionPlacement
     public static bool Points(PlacedView pv, DrawingDimension dim, out Vec2d p1, out Vec2d p2)
     {
         p1 = p2 = default;
+        if (dim.Kind == DimensionKind.Fold)
+        {
+            bool fine = RefResolver.TryFold(pv, dim, out var f1, out var f2, out _);
+            p1 = pv.ToSheet(f1); p2 = pv.ToSheet(f2);
+            return fine;
+        }
         if (dim.Refs.Count == 1)
         {
             if (!RefResolver.TryLine(pv, dim.Refs[0], out var a, out var b)) return false;
@@ -1114,6 +1257,7 @@ public static class DimensionPlacement
             case DimensionKind.Horizontal:
             case DimensionKind.Vertical:
             case DimensionKind.Aligned:
+            case DimensionKind.Fold:
                 {
                     if (!Points(pv, dim, out var p1, out var p2)) return;
                     var e = dim.Kind switch { DimensionKind.Horizontal => new Vec2d(1, 0), DimensionKind.Vertical => new Vec2d(0, 1), _ => (p2 - p1).Normalized() };

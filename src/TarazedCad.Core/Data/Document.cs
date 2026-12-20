@@ -61,7 +61,11 @@ public sealed class Document
     /// <summary>Section analysis: a plane that cuts the view (and optionally renders) open.</summary>
     public SectionSetting Section { get; set; } = new();
     /// <summary>Engineering drawings: sheets, views, dimensions, title block.</summary>
-    public Drawings.DrawingData Drawing { get; set; } = new();
+    public Drawings.DrawingData Drawing { get => _drawing; set { _drawing = value ?? new(); _drawing.Owner = this; } }
+    private Drawings.DrawingData _drawing = null!;
+
+    // The drawing is linked back to its design so that a drawing following the design's unit can read it.
+    public Document() { Drawing = new(); }
     /// <summary>
     /// Free-form document properties (e.g. Revision, Finish): title-block fields and configuration columns.
     /// </summary>

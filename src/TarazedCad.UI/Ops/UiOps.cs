@@ -273,6 +273,8 @@ public sealed class DrawingToolDetailOp : DrawingToolOp { protected override Edi
 public sealed class DrawingToolDimensionOp : DrawingToolOp { protected override Editors.DrawingTool Tool => Editors.DrawingTool.Dimension; }
 [Operator("drawing.tool_hole_callout", "Hole Callout", Description = "Click a hole, then place its callout (diameter, THRU/depth, counterbore, countersink, count).", Icon = "drawing_callout", Flags = OpFlags.None)]
 public sealed class DrawingToolCalloutOp : DrawingToolOp { protected override Editors.DrawingTool Tool => Editors.DrawingTool.HoleCallout; }
+[Operator("drawing.tool_fold_dimensions", "Fold Dimensions", Description = "On a flat pattern: click an edge of the blank; every fold line along it is dimensioned from that edge, UP or DOWN, as the press brake's back gauge is set.", Icon = "dimension", Flags = OpFlags.None)]
+public sealed class DrawingToolFoldOp : DrawingToolOp { protected override Editors.DrawingTool Tool => Editors.DrawingTool.FoldDimension; }
 [Operator("drawing.tool_note", "Note", Description = "Click a leader point on the geometry (optional), then where the text goes, and type.", Icon = "drawing_note", Flags = OpFlags.None)]
 public sealed class DrawingToolNoteOp : DrawingToolOp { protected override Editors.DrawingTool Tool => Editors.DrawingTool.Note; }
 
