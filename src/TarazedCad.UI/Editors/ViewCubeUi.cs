@@ -6,7 +6,7 @@ using TarazedCad.UI.Viewport;
 namespace TarazedCad.UI.Editors;
 
 /// <summary>
-/// Preferences > View Cube: the ten things the 3D view's corner can show, each with a small picture, and whether the
+/// Preferences > View Cube: the eleven things the 3D view's corner can show, each with a small picture, and whether the
 /// labelled box comes up round a shape under the pointer. A click calls prefs.view_cube, as a script would.
 /// </summary>
 internal static class ViewCubeUi
@@ -24,7 +24,9 @@ internal static class ViewCubeUi
     {
         var ui = l.Ui; var t = ui.Theme; var p = ui.P;
         Drawn.Clear();
-        var now = ViewCubeShapes.Parse(wb.Prefs.ViewCube);
+        // (What the corner shows now: at Christmas the sleigh, where no shape was ever chosen.)
+        var now = ViewCubeShapes.Shown(wb.Prefs.ViewCube, wb.Prefs.ViewCubeChosen);
+        bool seasonal = !wb.Prefs.ViewCubeChosen && now != ViewCubeShapes.Parse(wb.Prefs.ViewCube);
         // The pictures are drawn on the processor at the screen's resolution, each from the home view.
         int px = Math.Max(16, (int)MathF.Round(Cell * p.Scale));
         if (px != _picturesPx) { Pictures.Clear(); _picturesPx = px; }
@@ -51,8 +53,10 @@ internal static class ViewCubeUi
                     Pictures[shape] = tex = p.UpdateTexture(0, ViewCubeRaster.Render(ViewCubeShapes.Mesh(shape), right, up, back, px, px / 2.0 / 1.42, ViewCube.EyeDistance), px, px);
                 p.Image(tex, new Rect(cell.X + (cell.W - Cell) / 2, cell.Y + 1, Cell, Cell), 0, 0, 1, 1, Col.White);
                 p.TextIn(name, new Rect(cell.X, cell.Y + Cell, cell.W, CellHeight - Cell - 2), shape == now ? t.Text : t.TextDim, HAlign.Center, FontSize.Small);
-                ui.SetTooltip(id, shape == ViewCubeShape.Box ? "The labelled box alone" : $"A {name.ToLowerInvariant()} in the 3D view's corner", cell);
-                if (clicked && shape != now) wb.Call("prefs.view_cube", new() { ["shape"] = name });
+                ui.SetTooltip(id, shape == ViewCubeShape.Box ? "The labelled box alone" : shape == ViewCubeShape.Sleigh ? "Santa's sleigh in the 3D view's corner"
+                    : $"A {name.ToLowerInvariant()} in the 3D view's corner", cell);
+                // (A click on the seasonal sleigh chooses it too, so that it stays after the season.)
+                if (clicked && (shape != now || seasonal)) wb.Call("prefs.view_cube", new() { ["shape"] = name });
             }
         }
         bool onHover = wb.Prefs.ViewCubeBoxOnHover;
@@ -65,6 +69,7 @@ internal static class ViewCubeUi
         ui.Checkbox(check, label, ref onHover,
             "Show the box when the pointer is over it: with a shape in the corner, the labelled box comes up round it under the pointer, so that its faces, edges and corners can be clicked", enabled: now != ViewCubeShape.Box);
         if (onHover != was) wb.Call("prefs.view_cube", new() { ["box_on_hover"] = onHover });
+        if (seasonal) l.Wrapped($"Santa's sleigh is here for Christmas ({Season.Span}), standing in for the car. Choose a shape and it stays all year.", t.TextDim);
         l.Wrapped(now == ViewCubeShape.Box ? "The box's faces, edges and corners are clicked to look from there."
             : onHover ? "The shape's nose points to the front and its roof to the top. Move the pointer over it and the box comes up: click a face, an edge or a corner to look from there."
             : "The shape's nose points to the front and its roof to the top. Click a part of it to look from the way that part faces.", t.TextDim);

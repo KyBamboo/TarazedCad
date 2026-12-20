@@ -623,8 +623,9 @@ public sealed partial class View3DEditor : Editor
         // Input after the overlays (so their hit shapes are current) and before the ViewCube and bars.
         HandleInput(r);
 
-        // ViewCube and navigation bar. What the corner shows is a preference (a car by default; Box is the cube alone).
-        _cube.Shape = ViewCubeShapes.Parse(Wb.Prefs.ViewCube); _cube.BoxOnHover = Wb.Prefs.ViewCubeBoxOnHover;
+        // ViewCube and navigation bar. What the corner shows is a preference (a car by default, Santa's sleigh at
+        // Christmas until a shape is chosen; Box is the cube alone).
+        _cube.Shape = ViewCubeShapes.Shown(Wb.Prefs.ViewCube, Wb.Prefs.ViewCubeChosen); _cube.BoxOnHover = Wb.Prefs.ViewCubeBoxOnHover;
         var cube = _cube.Draw(Ui, Camera, r);
         // The cube that comes up round a shape under the pointer fades in and out: keep drawing until it is done.
         if (_cube.Animating) Wb.RequestRedraw();

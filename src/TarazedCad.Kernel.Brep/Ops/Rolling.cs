@@ -997,6 +997,20 @@ internal static class Rolling
         }
     }
 
+    /// <summary>How near an edge comes to a point: the nearest of points along it, then the nearest point there.</summary>
+    private static double NearTo(Edge x, Vec3d p)
+    {
+        double best = double.MaxValue, at = x.T0;
+        for (int j = 0; j <= 16; j++)
+        {
+            double t = x.T0 + (x.T1 - x.T0) * j / 16, d = Vec3d.Distance(x.Curve!.At(t), p);
+            if (d < best) { best = d; at = t; }
+        }
+        double near = x.Curve!.ParamOf(p, at);
+        if (near >= Math.Min(x.T0, x.T1) && near <= Math.Max(x.T0, x.T1)) best = Math.Min(best, Vec3d.Distance(x.Curve.At(near), p));
+        return best;
+    }
+
     /// <param name="mergeStart">How many of the round's divisions next to its start are taken out (see <see cref="Run"/>).</param>
     /// <param name="mergeEnd">The same next to its end.</param>
     /// <param name="seamsLooked">Whether to look for a seam that the round's line on a face crosses and the run's corners do not account for, and decline with that as the reason (see <see cref="Run"/>).</param>
@@ -2994,6 +3008,12 @@ internal static class Rolling
                         if (beside.Count != 2) continue;
                         var g = ReferenceEquals(beside[0].F, x.On) ? beside[1].F : beside[0].F;
                         if (ReferenceEquals(g, x.On) || ReferenceEquals(g, end.A) || ReferenceEquals(g, end.B) || end.Fan.Any(f => ReferenceEquals(f, g))) continue;
+                        // (Only a face across an edge of the outline near the place that lies outside it. A long face
+                        // has faces across its far edges too, and measured against their surfaces carried on, a place
+                        // here can seem far beyond one of them: on a knob with a ring, the chamfer of another of the
+                        // ring's edges, which meets the knob's wall eleven millimetres away, was taken for the face a
+                        // chamfer's end runs out through, and then that end found no way out at all.)
+                        if (NearTo(c.Edge, x.P) > 5 * Math.Max(r, r2 ?? r)) continue;
                         double beyond = Beyond(g, x.P) * (end.Wall ? -1 : 1);
                         if (!(beyond > most)) continue;
                         // (Only over an edge bent the way the others at this end are.)

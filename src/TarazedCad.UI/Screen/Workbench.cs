@@ -78,10 +78,17 @@ public sealed class Preferences
     public bool EndlessDrag { get; set; } = true;
     /// <summary>
     /// What stands in the 3D view's top-right corner to show which way the view looks: "Car" (the default), "Plane",
-    /// "Box" (the labelled cube alone), "Bird", "Boat", "Helicopter", "Submarine", "House", "Dog" or "Rocket"
-    /// (Viewport.ViewCubeShapes). A name that is none of these counts as the car.
+    /// "Box" (the labelled cube alone), "Bird", "Boat", "Helicopter", "Submarine", "House", "Dog", "Rocket" or
+    /// "Sleigh" (Viewport.ViewCubeShapes). A name that is none of these counts as the car. Which one is shown also
+    /// depends on <see cref="ViewCubeChosen"/> and the time of year (Viewport.ViewCubeShapes.Shown).
     /// </summary>
     public string ViewCube { get; set; } = "Car";
+    /// <summary>
+    /// Whether a shape was ever chosen (Preferences > View Cube, or prefs.view_cube in a script). Until one is, the
+    /// car is only the default, and in the Christmas season (Screen.Season) Santa's sleigh stands in for it. A
+    /// preferences file from before this was kept reads as not chosen; a shape in it other than the car was chosen.
+    /// </summary>
+    public bool ViewCubeChosen { get; set; }
     /// <summary>
     /// With a shape in the corner: the labelled cube comes up round it while the pointer is over the corner, so that a
     /// face, an edge or a corner can be clicked as on the cube alone. Off = no cube; a click goes by which way the

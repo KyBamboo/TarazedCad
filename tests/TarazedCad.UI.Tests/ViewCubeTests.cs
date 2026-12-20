@@ -35,6 +35,78 @@ public static class ViewCubeTests
                 }
     }
 
+    /// <summary>
+    /// Christmas (1 December to 6 January, Screen.Season): where no shape was ever chosen, Santa's sleigh stands in for
+    /// the car; a shape chosen (the car too) stays; out of season it is the car again. A preferences file from before
+    /// the choice was kept reads as not chosen; a shape in it other than the car was chosen.
+    /// </summary>
+    [Test]
+    public static void AtChristmasTheSleighStandsInForTheCarUntilAShapeIsChosen()
+    {
+        var was = Season.TodayOverride;
+        try
+        {
+            // The season's edges.
+            Assert.False(Season.IsChristmas(new DateTime(2026, 11, 30)), "30 November is before it");
+            Assert.True(Season.IsChristmas(new DateTime(2026, 12, 1)), "1 December is its first day");
+            Assert.True(Season.IsChristmas(new DateTime(2026, 12, 25)), "Christmas Day");
+            Assert.True(Season.IsChristmas(new DateTime(2027, 1, 6)), "6 January is its last day");
+            Assert.False(Season.IsChristmas(new DateTime(2027, 1, 7)), "7 January is after it");
+            Assert.False(Season.IsChristmas(new DateTime(2027, 7, 1)), "July is not");
+            Assert.Equal("1 December to 6 January", Season.Span, "the season in words");
+
+            Season.TodayOverride = new DateTime(2026, 12, 20);
+            Assert.Equal(ViewCubeShape.Sleigh, ViewCubeShapes.Shown("Car", chosen: false), "the default car gives way to the sleigh");
+            Assert.Equal(ViewCubeShape.Car, ViewCubeShapes.Shown("Car", chosen: true), "a chosen car stays");
+            Assert.Equal(ViewCubeShape.Dog, ViewCubeShapes.Shown("Dog", chosen: false), "a shape other than the car was chosen: it stays");
+            Assert.Equal(ViewCubeShape.Sleigh, ViewCubeShapes.Shown("Sleigh", chosen: true), "the sleigh can be chosen");
+            Season.TodayOverride = new DateTime(2027, 1, 7);
+            Assert.Equal(ViewCubeShape.Car, ViewCubeShapes.Shown("Car", chosen: false), "after the season, the car again");
+            Assert.Equal(ViewCubeShape.Sleigh, ViewCubeShapes.Shown("Sleigh", chosen: true), "a chosen sleigh stays all year");
+
+            // The day given by the environment variable, as the proofs and pictures give it.
+            Season.TodayOverride = null;
+            var env = Environment.GetEnvironmentVariable(Season.DateVariable);
+            try
+            {
+                Environment.SetEnvironmentVariable(Season.DateVariable, "2026-12-01");
+                Assert.True(Season.IsChristmas(), "TARAZEDCAD_DATE=2026-12-01 is in season");
+                Environment.SetEnvironmentVariable(Season.DateVariable, "2026-07-01");
+                Assert.False(Season.IsChristmas(), "TARAZEDCAD_DATE=2026-07-01 is not");
+            }
+            finally { Environment.SetEnvironmentVariable(Season.DateVariable, env); }
+
+            // In the window: a fresh installation shows the sleigh; choosing the car (the list or a script) keeps it.
+            Season.TodayOverride = new DateTime(2026, 12, 20);
+            using var scratch = new Scratch();
+            var ui = new Ui(new AddonWorkspaceTests.NoPainter(), Theme.Light);
+            using var session = new TarazedCad.Core.Session.CadSession(TarazedCad.Core.Session.KernelFactory.CreateMeshKernel());
+            var view = new View3DEditor(null, new RoutePipeDialogTests.NoGpu());
+            var wb = new Workbench(session, ui, new AddonWorkspaceTests.NoPlatform(), view);
+            var screen = new Rect(0, 0, 1440, 900);
+            void Frame() { ui.In.BeginFrame(); ui.In.Time += 0.016; ui.BeginFrame(); wb.Frame(screen); ui.EndFrame(); }
+            Frame(); Frame();
+            Assert.False(wb.Prefs.ViewCubeChosen, "nothing chosen yet");
+            Assert.Equal(ViewCubeShape.Sleigh, view.Cube.Shape, "the corner shows the sleigh at Christmas");
+            Assert.True(wb.Call("prefs.view_cube", new() { ["shape"] = "car" }));
+            Frame(); Frame();
+            Assert.True(wb.Prefs.ViewCubeChosen, "choosing is kept");
+            Assert.Equal(ViewCubeShape.Car, view.Cube.Shape, "the chosen car stays at Christmas");
+            var back = Preferences.Load();
+            Assert.True(back.ViewCubeChosen && back.ViewCube == "Car", "and in the preferences file");
+
+            // Files from before: no ViewCubeChosen in them.
+            System.IO.File.WriteAllText(scratch.File, "{\"ViewCube\":\"Car\"}");
+            var old = Preferences.Load();
+            Assert.False(old.ViewCubeChosen, "an old file reads as not chosen");
+            Assert.Equal(ViewCubeShape.Sleigh, ViewCubeShapes.Shown(old.ViewCube, old.ViewCubeChosen), "its car gives way to the sleigh");
+            System.IO.File.WriteAllText(scratch.File, "{\"ViewCube\":\"Rocket\"}");
+            old = Preferences.Load();
+            Assert.Equal(ViewCubeShape.Rocket, ViewCubeShapes.Shown(old.ViewCube, old.ViewCubeChosen), "an old file's rocket stays");
+        }
+        finally { Season.TodayOverride = was; }
+    }
+
     /// <summary>A scratch preferences file for a test, and the user's own again when it is over.</summary>
     private sealed class Scratch : IDisposable
     {
@@ -88,7 +160,7 @@ public static class ViewCubeTests
         Assert.Equal("Car", fresh.ViewCube, "a new installation shows the car");
         Assert.True(fresh.ViewCubeBoxOnHover, "and the box comes up under the pointer");
         Assert.Equal(ViewCubeShape.Car, new ViewCube().Shape, "a cube on its own is the car too");
-        Assert.Equal(10, ViewCubeShapes.All.Length, "ten shapes are offered");
+        Assert.Equal(11, ViewCubeShapes.All.Length, "eleven shapes are offered (the sleigh the eleventh)");
         Assert.Equal(ViewCubeShape.Car, ViewCubeShapes.Parse("no such thing"), "a name that is none of them counts as the car");
 
         var ui = new Ui(new AddonWorkspaceTests.NoPainter(), Theme.Light);
@@ -438,7 +510,7 @@ public static class ViewCubeTests
         wb.ShowDocumentSettings("viewcube");
         Frame(); Frame(); Frame();
         foreach (var (_, name) in ViewCubeShapes.All) Assert.True(painter.Said!.Contains(name) || TarazedCad.UI.Editors.ViewCubeUi.Drawn.ContainsKey("shape:" + name), $"{name} is in the list");
-        Assert.Equal(10, TarazedCad.UI.Editors.ViewCubeUi.Drawn.Keys.Count(k => k.StartsWith("shape:")), "ten shapes are listed");
+        Assert.Equal(11, TarazedCad.UI.Editors.ViewCubeUi.Drawn.Keys.Count(k => k.StartsWith("shape:")), "eleven shapes are listed");
         Click("shape:Boat");
         Assert.Equal("Boat", wb.Prefs.ViewCube, "a click on the boat's picture chooses the boat");
         Assert.Equal(ViewCubeShape.Boat, view.Cube.Shape);

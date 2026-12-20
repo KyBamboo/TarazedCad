@@ -30,5 +30,7 @@
     <AssemblyMetadata Include="Source" Value="https://github.com/KyBamboo/TarazedCad" />
     <!-- The author's games page: the Welcome dialog's "Try our games" button opens it. Empty = no button. -->
     <AssemblyMetadata Include="Games" Value="https://kybamboo.github.io/#games" />
+    <!-- Where the desktop version is downloaded: the browser version's "Try our desktop version" opens it. Empty = no button. -->
+    <AssemblyMetadata Include="Desktop" Value="https://github.com/KyBamboo/TarazedCad/releases/latest" />
   </ItemGroup>
 </Project>

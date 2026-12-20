@@ -87,13 +87,13 @@ public sealed class PreferencesOp : UiOperator
 }
 
 /// <summary>
-/// What the 3D view's corner shows (Preferences > View Cube does the same): one of the ten shapes, and whether the
+/// What the 3D view's corner shows (Preferences > View Cube does the same): one of the eleven shapes, and whether the
 /// labelled cube comes up round a shape under the pointer. Kept in the preferences, not in the design.
 /// </summary>
-[Operator("prefs.view_cube", "View Cube", Description = "Choose what the 3D view's corner shows to say which way the view looks: a car, a plane, the labelled box, a bird, a boat, a helicopter, a submarine, a house, a dog or a rocket.", Icon = "home", Flags = OpFlags.None)]
+[Operator("prefs.view_cube", "View Cube", Description = "Choose what the 3D view's corner shows to say which way the view looks: a car, a plane, the labelled box, a bird, a boat, a helicopter, a submarine, a house, a dog, a rocket or Santa's sleigh.", Icon = "home", Flags = OpFlags.None)]
 public sealed class ViewCubeOp : UiOperator
 {
-    [Prop("Shape", Description = "Car, Plane, Box, Bird, Boat, Helicopter, Submarine, House, Dog or Rocket. Empty = leave it as it is.")]
+    [Prop("Shape", Description = "Car, Plane, Box, Bird, Boat, Helicopter, Submarine, House, Dog, Rocket or Sleigh. Empty = leave it as it is. A shape given is kept all year (until it is given, the car gives way to the sleigh at Christmas).")]
     public string Shape { get; set; } = "";
     [Prop("Box on Hover", Description = "With a shape: the labelled box comes up round it while the pointer is over it, so that its faces, edges and corners can be clicked. Not given = leave it as it is.")]
     public bool? BoxOnHover { get; set; }
@@ -109,6 +109,8 @@ public sealed class ViewCubeOp : UiOperator
                 return OpStatus.Cancelled;
             }
             prefs.ViewCube = Viewport.ViewCubeShapes.NameOf(shape);
+            // (Chosen: the shape stays whatever the time of year, the car too.)
+            prefs.ViewCubeChosen = true;
         }
         if (BoxOnHover is { } on) prefs.ViewCubeBoxOnHover = on;
         prefs.Save();

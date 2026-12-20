@@ -25,6 +25,12 @@ public static class PlatformLimits
     /// </summary>
     public static string? WelcomeLine { get; set; }
 
+    /// <summary>
+    /// True in the browser version (the web host sets it). What only the page has goes by it: the Welcome dialog's
+    /// "Try our desktop version" button, and its Christmas garland in the season (Screen.Season). False on the desktop.
+    /// </summary>
+    public static bool InBrowser { get; set; }
+
     /// <summary>True where the pointer is a finger: the Welcome dialog then explains the finger gestures, not the mouse.</summary>
     public static bool Touch { get; set; }
 

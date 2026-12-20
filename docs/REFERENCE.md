@@ -202,14 +202,15 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
 * **ViewCube**: click a face, edge or corner to look from there, drag the cube to orbit, drag the ring to turn
   about Z; looking straight at a face, the arrows step to the neighbouring faces and roll the view by 90°.
   The corner shows a small **shape** that turns with the view: a car (the default), a plane, the box (the labelled
-  cube alone, as it always was), a bird, a boat, a helicopter, a submarine, a house, a dog or a rocket. Every
-  shape is set the same way: its nose (the house's door, the bird's beak, the rocket's porthole) points to the
-  FRONT face and its roof or back to the TOP face, so the car seen nose-on is the Front view and seen from above
+  cube alone, as it always was), a bird, a boat, a helicopter, a submarine, a house, a dog, a rocket or Santa's
+  **sleigh** (Santa in a red sleigh on gold runners, pulled by two reindeer). Every
+  shape is set the same way: its nose (the house's door, the bird's beak, the rocket's porthole, the reindeer)
+  points to the FRONT face and its roof or back to the TOP face, so the car seen nose-on is the Front view and seen from above
   is the Top view. At rest the shape is drawn alone. With the pointer over it the labelled, see-through box comes
   up round it (it fades in and fades out again when the pointer leaves): its faces, edges and corners are the same
   26 places as the box's own, the one under the pointer is lit and named in the hint ("Front view", "Top Front
   Right view"), and a click looks from there. Dragging, the ring, the arrows, the home button and the axes work
-  on every shape as on the box. Document Settings > **View Cube** has the list of the ten with a small picture
+  on every shape as on the box. Document Settings > **View Cube** has the list of the eleven with a small picture
   each, and the checkbox *Show the box when the pointer is over it* (on at first; "Box under the pointer" where
   the panel is narrow). With it off there is no box: a click on the shape goes by the way the clicked part faces,
   to the nearest of the same 26 places (the car's nose gives Front, its roof Top, a door Left or Right, the
@@ -217,7 +218,18 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   (`ViewCube`, a shape's name; `ViewCubeBoxOnHover`), on the desktop and in the browser version alike. From a
   script: `ops.prefs.view_cube(shape="Plane")`, `ops.prefs.view_cube(box_on_hover=False)`, or both at once; an
   unknown name is refused with the list of shapes. `ops.wm.preferences(section="viewcube")` opens Document
-  Settings at that panel. The shapes are small models made in code and drawn into a picture only when the view
+  Settings at that panel.
+  **At Christmas** (1 December to 6 January, the day by the computer's own clock) the sleigh stands in for the car
+  for anyone who never chose a shape: the corner shows the sleigh, and the View Cube panel says so on a line under
+  the list. A shape chosen (from the list or `ops.prefs.view_cube(shape=...)`), the car included, is kept all
+  year, Christmas or not; the choice is kept as `ViewCubeChosen` in `preferences.json` (a file from before it reads
+  as not chosen when its shape is the car, and as chosen for any other shape). Outside the season nothing changes.
+  The season's dates are in one place, `src/TarazedCad.UI/Screen/Season.cs` (`From`, `To`); `AllYear = true` there
+  keeps Christmas all year (the sleigh by default and the Welcome garland, below). The sleigh is in the list all
+  year either way. For tests and pictures the day can be set: `TARAZEDCAD_DATE=2026-12-20` (yyyy-mm-dd) in the
+  environment, or `Season.TodayOverride` from code (the UI tests set it to 1 July, out of season, and the season's
+  own tests set their days).
+  The shapes are small models made in code and drawn into a picture only when the view
   turns, so a still view costs nothing; while the view is turning the picture is a quick one (the same size on
   every screen, fewer samples) and the fine one is made once the view has stood still for 0.15 s. The box is
   drawn exactly as before.
@@ -834,7 +846,14 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
 * **Welcome** (Help > Welcome, `ops.wm.welcome()`; the browser version shows it when it starts): what TarazedCad
   is in a sentence, then a panel with two faces. The front: **New Design**, **Open a File...**, two samples (Rocket
   and Airplane: `SampleLibrary.Featured`, one line to change), **More examples**, and **Try our games** (the
-  author's games page; the address is the `Games` entry in `Directory.Build.props`, empty = no button). **More
+  author's games page; the address is the `Games` entry in `Directory.Build.props`, empty = no button). The
+  browser version has **Try our desktop version** beside it (under it on a narrow screen), all year: it opens the
+  desktop version's download page, the project's latest release on GitHub (the `Desktop` entry in
+  `Directory.Build.props`, empty = no button); the desktop version has no such button. At Christmas (the season
+  above, `Season.cs`) the browser version's Welcome has a **garland** along its top edge: pine branches with
+  needles hung in swags, round bulbs in red, gold, blue and silver, and a red bow at each hook, drawn by the UI
+  itself; it has its own strip above the dialog's content, so nothing is covered, on a phone as on a wide screen.
+  The desktop version's Welcome has no garland. **More
   examples** turns the panel over: a small **Back**, and every sample in three columns (one column on a narrow
   screen). The dialog is as tall as the face it shows. It always opens on the front
   (`ops.wm.welcome(examples=True)` opens it at the list); Escape on the list goes back to the front, Escape on the

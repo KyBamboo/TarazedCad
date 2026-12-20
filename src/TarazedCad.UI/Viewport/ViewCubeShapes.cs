@@ -8,7 +8,7 @@ namespace TarazedCad.UI.Viewport;
 /// others are small models of the program's own design, each with a plain front and top. The names are what the
 /// preferences file keeps (Preferences.ViewCube), so they must not be renamed.
 /// </summary>
-public enum ViewCubeShape { Car, Plane, Box, Bird, Boat, Helicopter, Submarine, House, Dog, Rocket }
+public enum ViewCubeShape { Car, Plane, Box, Bird, Boat, Helicopter, Submarine, House, Dog, Rocket, Sleigh }
 
 /// <summary>
 /// A small model for the view cube's corner: triangles with a colour each, made in code. Coordinates are the cube's
@@ -188,8 +188,9 @@ internal sealed class CubeMesh
 }
 
 /// <summary>
-/// The ten things the view cube can be, and their models. All are the program's own plain designs, in the light
-/// colours of the interface.
+/// The eleven things the view cube can be, and their models. All are the program's own plain designs, in the light
+/// colours of the interface. The sleigh is Santa's: offered all year, and the default in the Christmas season
+/// (<see cref="Shown"/>).
 /// </summary>
 /// <remarks>
 /// The convention, the same for every model: its nose (or door, or beak) points to the FRONT face and its roof (or
@@ -204,7 +205,7 @@ internal static class ViewCubeShapes
     {
         (ViewCubeShape.Car, "Car"), (ViewCubeShape.Plane, "Plane"), (ViewCubeShape.Box, "Box"), (ViewCubeShape.Bird, "Bird"),
         (ViewCubeShape.Boat, "Boat"), (ViewCubeShape.Helicopter, "Helicopter"), (ViewCubeShape.Submarine, "Submarine"),
-        (ViewCubeShape.House, "House"), (ViewCubeShape.Dog, "Dog"), (ViewCubeShape.Rocket, "Rocket"),
+        (ViewCubeShape.House, "House"), (ViewCubeShape.Dog, "Dog"), (ViewCubeShape.Rocket, "Rocket"), (ViewCubeShape.Sleigh, "Sleigh"),
     };
 
     public static string NameOf(ViewCubeShape s) => All.First(a => a.Shape == s).Name;
@@ -212,6 +213,17 @@ internal static class ViewCubeShapes
     /// <summary>The shape a preference names ("car", "Car"); the car when it names none of them.</summary>
     public static ViewCubeShape Parse(string? name)
         => TryParse(name, out var s) ? s : ViewCubeShape.Car;
+
+    /// <summary>
+    /// The shape the corner shows for a preference (<paramref name="name"/>) and whether one was ever chosen: the one
+    /// named, except that in the Christmas season (Screen.Season) the car that only stands there by default gives way
+    /// to Santa's sleigh. A shape someone chose, the car too, is kept whatever the day.
+    /// </summary>
+    public static ViewCubeShape Shown(string? name, bool chosen)
+    {
+        var named = Parse(name);
+        return !chosen && named == ViewCubeShape.Car && Screen.Season.IsChristmas() ? ViewCubeShape.Sleigh : named;
+    }
 
     public static bool TryParse(string? name, out ViewCubeShape shape)
     {
@@ -233,7 +245,7 @@ internal static class ViewCubeShapes
             {
                 ViewCubeShape.Car => Car(), ViewCubeShape.Plane => Plane(), ViewCubeShape.Bird => Bird(), ViewCubeShape.Boat => Boat(),
                 ViewCubeShape.Helicopter => Helicopter(), ViewCubeShape.Submarine => Submarine(), ViewCubeShape.House => House(),
-                ViewCubeShape.Dog => Dog(), ViewCubeShape.Rocket => Rocket(), _ => PlainBox(),
+                ViewCubeShape.Dog => Dog(), ViewCubeShape.Rocket => Rocket(), ViewCubeShape.Sleigh => Sleigh(), _ => PlainBox(),
             };
             return Made[shape] = m;
         }
@@ -465,6 +477,74 @@ internal static class ViewCubeShapes
         // The window: a blue frame standing a little out of the body, glass in it.
         m.Bar(DeepBlue, V(0, -0.22, 0.02), V(0, -0.33, 0.02), 0.17, 0.17, 14);
         m.Disc(Glass, V(0, -0.33 - Hair, 0.02), V(0, -1, 0), 0.115);
+        return m;
+    }
+
+    // Santa's colours: a fuller red for the suit and the sleigh, and a face.
+    private static readonly Col SuitRed = Col.Hex("#D9483B"), Skin = Col.Hex("#F2C6A4");
+
+    /// <summary>A rounded skin along Y like LoftY, its rings centred at <paramref name="x"/> across (a reindeer to one side).</summary>
+    private static void LoftYAt(CubeMesh m, Col col, int sides, double x, params (double Y, double Z, double Rx, double Rz)[] rings)
+        => m.Loft(col, sides, 1, rings.Select(r => (V(x, r.Y, r.Z), Vec3d.UnitX * r.Rx, Vec3d.UnitZ * r.Rz)).ToList());
+
+    /// <summary>
+    /// Santa's sleigh: two reindeer side by side to the front, the sleigh behind them on gold runners, Santa sitting in
+    /// it with the reins. The reindeer are plain ones (dark noses); Santa is the old folk figure: a red suit with white
+    /// fur and a dark belt, a white beard, a red hat with a white brim and bobble.
+    /// </summary>
+    private static CubeMesh Sleigh()
+    {
+        var m = new CubeMesh();
+        // The sleigh's body, seen from the side: a low hull from the front to the back, a high seat back behind Santa
+        // and a high curled dash at the front (each outline bulging outward everywhere). The dash also fills the
+        // middle of the corner, where a drag on the shape begins.
+        m.SideSlab(SuitRed, -0.50, 0.50, (-0.06, -0.56), (0.04, -0.80), (0.92, -0.80), (0.95, -0.42), (-0.04, -0.42));
+        m.SideSlab(SuitRed, -0.50, 0.50, (0.64, -0.43), (0.95, -0.43), (0.97, 0.12), (0.84, 0.20), (0.68, 0.0));
+        m.SideSlab(SuitRed, -0.50, 0.50, (-0.10, -0.44), (0.12, -0.44), (0.10, 0.0), (-0.02, 0.10), (-0.12, -0.06));
+        // A gold line along the top of each side of the hull.
+        foreach (double x in new[] { -1.0, 1.0 })
+            m.Box(Yellow, V(x > 0 ? 0.495 : -0.515, -0.04, -0.47), V(x > 0 ? 0.515 : -0.495, 0.93, -0.42));
+        // The runners on the floor, curled up at the front, and the struts that hold the hull on them.
+        foreach (double x in new[] { -0.42, 0.42 })
+        {
+            m.Bar(Yellow, V(x, -0.10, -0.955), V(x, 0.94, -0.955), 0.04, 0.04, 6);
+            m.Bar(Yellow, V(x, -0.10, -0.955), V(x, -0.22, -0.82), 0.04, 0.036, 6);
+            m.Bar(Yellow, V(x, -0.22, -0.82), V(x, -0.17, -0.70), 0.036, 0.03, 6);
+            foreach (double y in new[] { 0.10, 0.80 }) m.Bar(Yellow, V(x, y, -0.95), V(x, y, -0.80), 0.028, 0.028, 6);
+        }
+
+        // Santa, sitting on the hull: his coat with its dark belt, his arms forward holding the reins.
+        const double sy = 0.46;
+        m.LoftZ(SuitRed, 12, 0, sy, (-0.42, 0.30), (-0.08, 0.29), (0.10, 0.21));
+        m.LoftZ(Dark, 12, 0, sy, (-0.25, 0.302), (-0.18, 0.302));
+        foreach (double x in new[] { -1.0, 1.0 }) m.Bar(SuitRed, V(x * 0.26, 0.42, 0.0), V(x * 0.18, 0.22, -0.14), 0.08, 0.07, 8);
+        // His face, the white beard over the front of it, and his hat: a red cone on a white brim, a white bobble.
+        m.Ball(Skin, V(0, 0.44, 0.26), 0.17, 8);
+        m.FrontSlab(White, 0.27, 0.33, (-0.15, 0.26), (0.15, 0.26), (0.12, 0.10), (0.0, 0.02), (-0.12, 0.10));
+        m.LoftZ(White, 12, 0, sy, (0.35, 0.185), (0.41, 0.185));
+        m.LoftZ(SuitRed, 10, 0, sy, (0.38, 0.175), (0.56, 0.11), (0.74, 0.0));
+        m.Bar(White, V(0, sy, 0.71), V(0, sy, 0.81), 0.055, 0.055, 6);
+
+        // Two reindeer side by side, heads to the front: body, legs to the floor, neck, head, a dark nose, antlers.
+        foreach (double x in new[] { -0.28, 0.28 })
+        {
+            LoftYAt(m, Tan, 10, x, (-0.64, -0.40, 0.08, 0.09), (-0.57, -0.40, 0.135, 0.15), (-0.33, -0.40, 0.135, 0.15), (-0.26, -0.41, 0.08, 0.09));
+            foreach (double dx in new[] { -0.065, 0.065 })
+                foreach (double y in new[] { -0.55, -0.32 }) m.Bar(Brown, V(x + dx, y, -0.48), V(x + dx, y, -0.99), 0.04, 0.036, 6);
+            m.Bar(Tan, V(x, -0.57, -0.34), V(x, -0.68, -0.10), 0.07, 0.06, 8);
+            LoftYAt(m, Tan, 8, x, (-0.63, -0.06, 0.08, 0.085), (-0.76, -0.09, 0.062, 0.062), (-0.87, -0.11, 0.04, 0.04));
+            m.Bar(Dark, V(x, -0.87, -0.11), V(x, -0.91, -0.11), 0.04, 0.036, 6);
+            foreach (double side in new[] { -1.0, 1.0 })
+            {
+                m.Bar(Brown, V(x + side * 0.04, -0.66, -0.01), V(x + side * 0.16, -0.64, 0.20), 0.024, 0.018, 6);
+                m.Bar(Brown, V(x + side * 0.11, -0.65, 0.10), V(x + side * 0.07, -0.73, 0.22), 0.018, 0.014, 6);
+            }
+            // The traces from the reindeer back to the sleigh, and the reins from Santa's hands to the reindeer.
+            m.Bar(Dark, V(x, -0.26, -0.44), V(x * 1.2, -0.10, -0.55), 0.016, 0.016, 6);
+            m.Bar(Dark, V(x > 0 ? 0.18 : -0.18, 0.22, -0.14), V(x, -0.60, -0.28), 0.013, 0.013, 6);
+        }
+        // The gold yoke across both reindeer's shoulders.
+        m.Bar(Yellow, V(-0.36, -0.56, -0.32), V(0.36, -0.56, -0.32), 0.026, 0.026, 6);
         return m;
     }
 }

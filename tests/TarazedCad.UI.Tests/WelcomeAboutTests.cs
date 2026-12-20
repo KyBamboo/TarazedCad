@@ -499,4 +499,84 @@ public static class WelcomeAboutTests
         wb.CloseWelcomeDialog(); frame(null);
         Assert.False(wb.WelcomeOpen);
     }
+
+    /// <summary>
+    /// At Christmas (Season: 1 December to 6 January) the browser version's Welcome dialog has a garland in a strip of
+    /// its own along the top: nothing of the dialog lies under it, the front still needs no scrolling on a 1280 x 657
+    /// page, and the dialog still fits a phone. Out of season it has none, and the desktop's dialog never has one.
+    /// </summary>
+    [Test]
+    public static void AtChristmasThePagesWelcomeHasAGarlandAndTheDesktopsNever()
+    {
+        if (TarazedCad.Core.Ops.SampleLibrary.Directory == null) return;
+        var (dayWas, pageWas) = (Season.TodayOverride, PlatformLimits.InBrowser);
+        try
+        {
+            foreach (var (width, height) in new[] { (1280f, 657f), (412f, 915f), (360f, 560f) })
+                foreach (bool page in new[] { true, false })
+                    foreach (var day in new[] { new DateTime(2026, 12, 20), new DateTime(2026, 11, 30), new DateTime(2027, 1, 6), new DateTime(2027, 1, 7) })
+                    {
+                        PlatformLimits.InBrowser = page; Season.TodayOverride = day;
+                        var (wb, session, frame, _, _) = MakeHearing(width, height);
+                        using var _s = session;
+                        wb.Call("wm.welcome");
+                        frame(null); frame(null);
+                        string what = $"{width} x {height}, {(page ? "the page" : "the desktop")}, {day:d MMM yyyy}";
+                        bool should = page && Season.IsChristmas(day);
+                        Assert.Equal(should, wb.WelcomeGarland != null, $"{what}: a garland {(should ? "" : "not ")}expected");
+                        var r = wb.WelcomeRect;
+                        Assert.True(r.Y >= 0 && r.Bottom <= height && r.X >= 0 && r.Right <= width, $"{what}: the dialog is on the screen: {r}");
+                        Assert.True(wb.WelcomeButtons["welcome.close"].Bottom <= height - 12, $"{what}: its foot too");
+                        if (wb.WelcomeGarland is { } g)
+                        {
+                            Assert.True(Math.Abs(g.Y - r.Y) <= 1 && g.W > r.W - 4 && g.H == Workbench.GarlandHeight, $"{what}: the garland runs along the top: {g} of {r}");
+                            foreach (var (id, b) in wb.WelcomeButtons)
+                                Assert.True(b.Y >= g.Bottom, $"{what}: {id} lies below the garland ({b.Y} < {g.Bottom})");
+                        }
+                        if ((width, height) == (1280f, 657f))
+                            Assert.True(wb.WelcomeButtons.Values.All(b => b.Bottom <= r.Bottom && b.Y >= r.Y), $"{what}: the front needs no scrolling");
+                    }
+        }
+        finally { Season.TodayOverride = dayWas; PlatformLimits.InBrowser = pageWas; }
+    }
+
+    /// <summary>
+    /// The browser version's Welcome dialog offers the desktop version all year: "Try our desktop version" beside "Try
+    /// our games" (under it on a phone) opens the page the desktop version is downloaded from. The desktop has none.
+    /// </summary>
+    [Test]
+    public static void ThePageOffersTheDesktopVersionAndTheDesktopDoesNot()
+    {
+        if (TarazedCad.Core.Ops.SampleLibrary.Directory == null) return;
+        var (pageWas, linkWas) = (PlatformLimits.InBrowser, PlatformLimits.OpenLink);
+        string? opened = null;
+        try
+        {
+            Assert.Equal("https://github.com/KyBamboo/TarazedCad/releases/latest", Workbench.AboutInfo.Desktop, "the Releases page's latest");
+            PlatformLimits.OpenLink = url => opened = url;
+            foreach (var (width, height) in new[] { (1280f, 800f), (360f, 760f) })
+            {
+                PlatformLimits.InBrowser = true;
+                var (wb, session, frame, click, _) = MakeHearing(width, height);
+                using var _s = session;
+                wb.Call("wm.welcome");
+                frame(null); frame(null);
+                Assert.True(wb.WelcomeButtons.TryGetValue("welcome.desktop", out var desktop), $"{width}: the page offers the desktop version");
+                var games = wb.WelcomeButtons["welcome.games"];
+                if (width >= 520) Assert.True(games.Y == desktop.Y && games.Right < desktop.X, "beside Try our games on a wide page");
+                else Assert.True(games.X == desktop.X && games.Bottom < desktop.Y, "under Try our games on a phone");
+                opened = null;
+                if (desktop.Bottom <= wb.WelcomeRect.Bottom - 52) click(desktop.CenterX, desktop.CenterY); else wb.WelcomeDesktop();
+                Assert.Equal(Workbench.AboutInfo.Desktop, opened, $"{width}: it opens the download page");
+                Assert.True(wb.WelcomeOpen, "the dialog stays, as with the other links");
+            }
+            PlatformLimits.InBrowser = false;
+            var (dwb, dsession, dframe, _, _) = MakeHearing();
+            using var _d = dsession;
+            dwb.Call("wm.welcome");
+            dframe(null); dframe(null);
+            Assert.False(dwb.WelcomeButtons.ContainsKey("welcome.desktop"), "the desktop does not offer itself");
+        }
+        finally { PlatformLimits.InBrowser = pageWas; PlatformLimits.OpenLink = linkWas; }
+    }
 }

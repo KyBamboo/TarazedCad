@@ -938,6 +938,17 @@ public sealed partial class Workbench
     internal void WelcomeSource() => WelcomeLink(AboutInfo.Source);
     /// <summary>The Welcome dialog's "Try our games": the author's games page, opened as the other two links are.</summary>
     internal void WelcomeGames() => WelcomeLink(AboutInfo.Games);
+    /// <summary>The browser version's "Try our desktop version": the page the desktop version is downloaded from.</summary>
+    internal void WelcomeDesktop() => WelcomeLink(AboutInfo.Desktop);
+
+    /// <summary>Whether the Welcome dialog offers the desktop version: in the browser version, when the build names a page for it.</summary>
+    internal static bool WelcomeOffersDesktop => PlatformLimits.InBrowser && AboutInfo.Desktop.Length > 0;
+
+    /// <summary>Whether the Welcome dialog has its Christmas garland: the browser version, in the season (Season).</summary>
+    internal static bool WelcomeHasGarland => PlatformLimits.InBrowser && Season.IsChristmas();
+
+    /// <summary>The height of the garland's strip along the top of the Welcome dialog (toolkit pixels).</summary>
+    internal const float GarlandHeight = 34;
     private void WelcomeLink(string url)
     {
         if (url.Length == 0) return;
@@ -1002,15 +1013,94 @@ public sealed partial class Workbench
         p.Image(_bannerTexture, r, 0, 0, 1, 1, Col.White);
     }
 
+    /// <summary>
+    /// The Christmas garland along the top of the browser version's Welcome dialog: pine branches hung in swags from
+    /// one side to the other, a bulb at the bottom of each swag with two small ones beside it, and a red bow where two
+    /// swags meet. All of it lines and circles, so it is sharp at any size, and all of it inside its own strip.
+    /// </summary>
+    internal static void DrawGarland(IPainter p, Rect s)
+    {
+        int swags = Math.Max(2, (int)MathF.Round(s.W / 130f));
+        float inset = 12, span = (s.W - 2 * inset) / swags, top = s.Y + 6, sag = s.H * 0.40f;
+        // A point on the garland's line, u from 0 (the left end) to the number of swags (the right end): each swag
+        // hangs lowest in its middle.
+        Vec2f At(float u)
+        {
+            int k = Math.Min(swags - 1, (int)u);
+            float f = u - k;
+            return new Vec2f(s.X + inset + u * span, top + sag * 4 * f * (1 - f));
+        }
+        // The same small numbers every frame for the same needle (no shimmer).
+        static uint Hash(int i) { uint h = (uint)i * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; return h; }
+
+        var greens = new[] { Col.Hex("#2E6A3A"), Col.Hex("#3D8749"), Col.Hex("#58A55F") };
+        int n = Math.Max(8, (int)(s.W / 2.6f));
+        var line = new Vec2f[n + 1];
+        for (int i = 0; i <= n; i++) line[i] = At(swags * (float)i / n);
+        // The branch's stem, then its needles: short strokes out to both sides, slanting back along it.
+        p.Polyline(line, 3.5f, Col.Hex("#2A5532"));
+        for (int i = 0; i <= n; i++)
+        {
+            var along = line[Math.Min(n, i + 1)] - line[Math.Max(0, i - 1)];
+            float len0 = along.Length;
+            if (len0 < 1e-3f) continue;
+            var t = along * (1 / len0);
+            var nrm = new Vec2f(-t.Y, t.X);
+            for (int j = 0; j < 4; j++)
+            {
+                uint h = Hash(i * 4 + j);
+                float side = j % 2 == 0 ? 1 : -1, back = j < 2 ? 1 : -1;
+                float angle = 0.55f + (h & 255) / 255f * 0.55f, len = 5.5f + ((h >> 8) & 255) / 255f * 3.5f;
+                var d = t * (MathF.Cos(angle) * back) + nrm * (MathF.Sin(angle) * side);
+                p.Line(line[i], line[i] + d * len, 1.3f, greens[(h >> 16) % 3]);
+            }
+        }
+
+        // The bulbs: a big one at the bottom of each swag, two small ones beside it, each on a short thread with a cap
+        // and a glint. The colours go round red, gold, blue and silver.
+        var bulbs = new[] { Col.Hex("#D9483B"), Col.Hex("#E9B22E"), Col.Hex("#3F86D6"), Col.Hex("#B9C3CC") };
+        void Bulb(Vec2f hang, float r, Col c)
+        {
+            var centre = hang + new Vec2f(0, 3 + r);
+            p.Line(hang, centre - new Vec2f(0, r), 1, Col.Hex("#8A939C"));
+            p.FillCircle(centre, r, c);
+            p.FillRect(new Rect(centre.X - r * 0.35f, centre.Y - r - 2, r * 0.7f, 2.5f), Col.Hex("#A7AFB7"));
+            p.FillCircle(centre + new Vec2f(-r * 0.35f, -r * 0.35f), MathF.Max(1, r * 0.3f), Col.White.WithAlpha(0.75f));
+        }
+        for (int k = 0; k < swags; k++)
+        {
+            Bulb(At(k + 0.25f), 3.6f, bulbs[(k * 3 + 1) % 4]);
+            Bulb(At(k + 0.75f), 3.6f, bulbs[(k * 3 + 2) % 4]);
+            Bulb(At(k + 0.5f), 5.5f, bulbs[(k * 3) % 4]);
+        }
+        // A red bow where the swags hang from: two loops and a knot.
+        var bow = Col.Hex("#C93A30");
+        for (int k = 0; k <= swags; k++)
+        {
+            var c = At(k);
+            p.FillTriangle(c, c + new Vec2f(-7, -4), c + new Vec2f(-7, 4), bow);
+            p.FillTriangle(c, c + new Vec2f(7, -4), c + new Vec2f(7, 4), bow);
+            p.FillTriangle(c, c + new Vec2f(-4, 9), c + new Vec2f(-1, 9), bow);
+            p.FillTriangle(c, c + new Vec2f(4, 9), c + new Vec2f(1, 9), bow);
+            p.FillCircle(c, 2.4f, Col.Hex("#A92E26"));
+        }
+    }
+
     private void DrawWelcome(Rect screen)
     {
         var t = Ui.Theme;
         var lines = WelcomeLines();
         var samples = TarazedCad.Core.Ops.SampleLibrary.InOrder();
         var featured = TarazedCad.Core.Ops.SampleLibrary.FeaturedNames();
-        bool examples = _welcomeExamples && samples.Count > 0, games = AboutInfo.Games.Length > 0;
+        bool examples = _welcomeExamples && samples.Count > 0, games = AboutInfo.Games.Length > 0, desktop = WelcomeOffersDesktop;
         float w = Math.Min(640, screen.W - 24);
         int cols = w >= 520 ? 3 : 1, rows = (samples.Count + cols - 1) / cols;
+        // At Christmas the browser version's dialog has a garland in a strip of its own along the top; all the rest
+        // of the dialog sits below it.
+        float g = WelcomeHasGarland ? GarlandHeight : 0;
+        // The links under the samples, "Try our games" and (in the browser version) "Try our desktop version": side
+        // by side where there are three columns, one under the other where there is one.
+        int links = (games ? 1 : 0) + (desktop ? 1 : 0), linkRows = links == 0 ? 0 : cols == 3 ? 1 : links;
         // The top of the dialog: a banner (the name, the motto in italics, the rendered rocket: one picture, drawn to
         // the dialog's width) where there is room for it and the dialog has the light colour the picture was made
         // on; otherwise the compact header (the logo, two lines and the motto in the dim colour).
@@ -1023,11 +1113,11 @@ public sealed partial class Workbench
         // and Open a File; the featured samples and "More examples" (side by side where there are three columns, one
         // under another where there is one); "Try our games". The other face: Back, "Examples", every sample.
         int across = cols == 3 ? featured.Count + 1 : 1, frontRows = cols == 3 ? 1 : featured.Count + 1;
-        float front = 40 + (samples.Count > 0 ? 24 + frontRows * 30 : 0) + (games ? 4 + 30 : 0);
+        float front = 40 + (samples.Count > 0 ? 24 + frontRows * 30 : 0) + (linkRows > 0 ? 4 + linkRows * 30 : 0);
         float inner = 22 + more + 6 + (examples ? 34 + rows * 30 : front) + 8;
         // (Compact header: the motto takes a line or two, by the font, in the dim colour under the name's block.)
         float m = banner ? 0 : Ui.P.TextWrapped(AboutInfo.Motto, new Rect(0, 0, w - 48, 1000), t.TextDim, FontSize.Small, draw: false) + 8;
-        float head = banner ? 1 + bannerH + 10 : 104 + m;
+        float head = g + (banner ? 1 + bannerH + 10 : 104 + m);
         float h = Math.Min(head + inner + 52, screen.H - 24);
         var r = new Rect(screen.CenterX - w / 2, screen.CenterY - h / 2, w, h);
         WelcomeRect = r;
@@ -1038,15 +1128,19 @@ public sealed partial class Workbench
             return Ui.Button(at, label, icon: icon, style: style, tooltip: tip, idOverride: id);
         }
         var prev = Ui.Layer; Ui.Layer = 90;
-        // (The banner carries the name, so the panel has no title line of its own above it.)
-        ModalPanel(r, banner ? "" : "Welcome to TarazedCad", opaque: true);
-        if (banner) DrawWelcomeBanner(Ui.P, new Rect(r.X + 1, r.Y + 1, r.W - 2, bannerH));
+        // (The banner carries the name, so the panel has no title line of its own above it. Under a garland the
+        // title line is drawn below the garland's strip.)
+        ModalPanel(r, banner || g > 0 ? "" : "Welcome to TarazedCad", opaque: true);
+        WelcomeGarland = g > 0 ? new Rect(r.X + 1, r.Y + 1, r.W - 2, g) : null;
+        if (WelcomeGarland is { } strip) DrawGarland(Ui.P, strip);
+        if (banner) DrawWelcomeBanner(Ui.P, new Rect(r.X + 1, r.Y + g + 1, r.W - 2, bannerH));
         else
         {
-            DrawLogo(Ui.P, new Rect(r.X + 24, r.Y + 44, 48, 48));
-            Ui.P.TextIn(lines[0], new Rect(r.X + 88, r.Y + 40, r.W - 104, 32), t.Text, HAlign.Left, FontSize.Title);
-            Ui.P.TextIn(lines[1], new Rect(r.X + 88, r.Y + 72, r.W - 104, 22), t.Text, HAlign.Left, FontSize.Normal);
-            Ui.P.TextWrapped(AboutInfo.Motto, new Rect(r.X + 24, r.Y + 102, r.W - 48, m), t.TextDim, FontSize.Small);
+            if (g > 0) Ui.P.TextIn("Welcome to TarazedCad", new Rect(r.X + 12, r.Y + g + 6, r.W - 24, 24), t.Text, HAlign.Left, FontSize.Normal);
+            DrawLogo(Ui.P, new Rect(r.X + 24, r.Y + g + 44, 48, 48));
+            Ui.P.TextIn(lines[0], new Rect(r.X + 88, r.Y + g + 40, r.W - 104, 32), t.Text, HAlign.Left, FontSize.Title);
+            Ui.P.TextIn(lines[1], new Rect(r.X + 88, r.Y + g + 72, r.W - 104, 22), t.Text, HAlign.Left, FontSize.Normal);
+            Ui.P.TextWrapped(AboutInfo.Motto, new Rect(r.X + 24, r.Y + g + 102, r.W - 48, m), t.TextDim, FontSize.Small);
         }
         var body = new Rect(r.X + 24, r.Y + head, r.W - 48, r.H - head - 52);
         string scroll = examples ? "welcome.examples" : "welcome";
@@ -1094,11 +1188,18 @@ public sealed partial class Workbench
                 Icons.Draw(Ui.P, "chevron_right", new Rect(moreAt.Right - 22, moreAt.CenterY - 7, 14, 14), t.TextDim);
                 y += frontRows * 30;
             }
-            if (games)
+            if (linkRows > 0)
             {
                 y += 4;
-                if (Button(new Rect(body.X, y, body.W, 26), "Try our games", "welcome.games", "gamepad", AboutInfo.Games)) WelcomeGames();
-                y += 30;
+                var row = new List<(string Label, string Id, string Icon, string Tip, Action Do)>();
+                if (games) row.Add(("Try our games", "welcome.games", "gamepad", AboutInfo.Games, WelcomeGames));
+                if (desktop) row.Add(("Try our desktop version", "welcome.desktop", "install",
+                    "The desktop version, to download from the project's page on GitHub (Windows; on Linux, built from its source)", WelcomeDesktop));
+                int per = cols == 3 ? row.Count : 1;
+                float lw = (body.W - (per - 1) * 8) / per;
+                for (int i = 0; i < row.Count; i++)
+                    if (Button(new Rect(body.X + (i % per) * (lw + 8), y + (i / per) * 30, lw, 26), row[i].Label, row[i].Id, row[i].Icon, row[i].Tip)) row[i].Do();
+                y += linkRows * 30;
             }
         }
         Ui.EndScroll(body, scroll, y + off - body.Y);
@@ -1155,6 +1256,9 @@ public sealed partial class Workbench
         /// <summary>The author's games page (the Welcome dialog's "Try our games"); empty = no button.</summary>
         public static string Games => Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
             .OfType<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Games")?.Value ?? "";
+        /// <summary>Where the desktop version is downloaded (the browser version's "Try our desktop version"); empty = no button.</summary>
+        public static string Desktop => Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Desktop")?.Value ?? "";
         public static string Company => (Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyCompanyAttribute), false).FirstOrDefault() as System.Reflection.AssemblyCompanyAttribute)?.Company ?? "";
         public static string Copyright => (Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyCopyrightAttribute), false).FirstOrDefault() as System.Reflection.AssemblyCopyrightAttribute)?.Copyright ?? "";
         /// <summary>
@@ -1187,6 +1291,8 @@ public sealed partial class Workbench
     /// <summary>The Welcome dialog's buttons as last drawn, by id ("welcome.more"), and the dialog itself (for tests).</summary>
     internal readonly Dictionary<string, Rect> WelcomeButtons = new();
     internal Rect WelcomeRect { get; private set; }
+    /// <summary>Where the Welcome dialog's garland was drawn last (its strip along the top); null when it has none.</summary>
+    internal Rect? WelcomeGarland { get; private set; }
     internal bool WelcomeOpen => _showWelcome;
     internal bool AboutOpen => _showAbout;
     internal bool AboutDetailsShown => _aboutDetails;

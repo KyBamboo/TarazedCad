@@ -78,6 +78,8 @@ public static partial class WebHost
     {
         PlatformLimits.Unavailable = WhyNotHere;
         PlatformLimits.ChordArrives = ChordArrivesHere;
+        // The browser version: the Welcome dialog offers the desktop version, and has its garland at Christmas.
+        PlatformLimits.InBrowser = true;
         // The Welcome dialog says one more line here, and explains fingers in place of the mouse on a touch screen.
         PlatformLimits.WelcomeLine = "It runs right here in your browser: nothing to install, and your designs stay on your computer.";
         PlatformLimits.Touch = _coarse;
