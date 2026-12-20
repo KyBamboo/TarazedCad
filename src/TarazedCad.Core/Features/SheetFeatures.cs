@@ -133,7 +133,7 @@ public enum SheetFlangeWidth { FullEdge, Centered, Offsets }
 
 [Feature("sheet_edge_flange", "Edge Flange", Category = "Sheet Metal", Icon = "sheet_edge_flange", Order = 20,
     Description = "Fold a wall up from a straight edge of a sheet metal plate: a true bend and a flat wall.")]
-public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote
+public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote, IDialogNoteAction, IBuildState, IJsonOnDeserializing
 {
     [Prop("Edges", Subtype = PropSubtype.TopoSelection, Order = -50, Description = "Straight edges where a plate's big face meets its side. The wall turns to the side of the face the edge is on.")]
     public List<BodyTopoRef> Edges { get; set; } = new();
@@ -160,27 +160,65 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote
     [Prop("Rule's Bend Radius", Description = "Use the inside bend radius of the body's sheet metal rule.")] public bool RuleRadius { get; set; } = true;
     [Prop("Bend Radius", Subtype = PropSubtype.Distance, ShowIf = "!RuleRadius", Description = "The inside radius of this bend.")] public Expr BendRadius { get; set; } = "2 mm";
 
-    [Prop("Corner Gap", Subtype = PropSubtype.Distance, Description = "Where two flanged edges meet at a corner, each wall's bend stops this far short of the other wall's bend (an open corner). A wall ends where its bend ends, so at a square corner the two walls stand the bend radius and this gap apart.")]
+    [Prop("Corner Gap", Subtype = PropSubtype.Distance, Description = "Where two flanged edges meet at a corner, how far apart the two walls stand (Butt: from the wall that runs through to the end of the other; Mitre: across the two cut faces). With Corner Type Open, how far each bend stops short of the other's.")]
     public Expr CornerGap { get; set; } = "0.25 mm";
 
-    // What the corner comes to, said in the dialog. (Found using v185: with the rule's radius of 1.5 mm, which could
-    // not be changed then, a Corner Gap of 0 or 0.25 or 0.5 leaves an opening of 1.5, 1.75 or 2 mm, which looks as if
-    // the gap did nothing. Nothing in the gap depends on where the radius comes from.)
-    private (double Radius, double Gap, double Angle, int Edges)? _corner;
+    [Prop("Corner Type", Description = "How the walls meet at a corner. Butt: one wall runs to the corner and the other ends the corner gap short of it. Mitre: both walls are cut on the plane between them, the gap between the cuts. Open: the corner from before (each wall ends with its bend, so the walls stand the bend radius and the gap apart).")]
+    [JsonConverter(typeof(LenientEnum<SheetCornerType>))] public SheetCornerType Corner { get; set; } = SheetCornerType.Butt;
+
+    [Prop("Swap Which Overlaps", ShowIf = "Corner=Butt", Description = "At each corner one wall overlaps the other: it runs through to the corner, and the other ends the corner gap short of it. That is the wall on the longer edge (on edges of one length, the edge picked first). This swaps them.")]
+    public bool FlipOverlap { get; set; }
+
+    [Prop("Rule's Corner Relief", ShowIf = "Corner!=Open", Description = "Use the corner relief of the body's sheet metal rule.")]
+    public bool RuleCornerRelief { get; set; } = true;
+
+    [Prop("Corner Relief", ShowIf = "Corner!=Open & !RuleCornerRelief", Description = "What is cut from the plate where the two bends meet. Round or Square: the bends stop the relief size short of the corner point and a round or square of that size is cut into the plate there. Tear: the bends stop only the rule's tear width short (the tightest corner).")]
+    [JsonConverter(typeof(LenientEnum<CornerReliefKind>))] public CornerReliefKind CornerRelief { get; set; } = CornerReliefKind.Round;
+
+    [Prop("Relief Size", Subtype = PropSubtype.Distance, ShowIf = "Corner!=Open & !RuleCornerRelief & CornerRelief!=Tear", Description = "How far a round or square corner relief reaches from the corner point (the round's radius, the square's side).")]
+    public Expr CornerReliefSize { get; set; } = "3 mm";
+
+    // A design saved before the corner could be closed (December 2026) has no Corner Type, or "Open" (designs from
+    // before sheet metal was removed in November 2026 carry that word): it keeps the walls it was made with. A new
+    // flange, from the dialog or a script, starts at Butt.
+    void IJsonOnDeserializing.OnDeserializing() => Corner = SheetCornerType.Open;
+
+    // What the corner comes to, said in the dialog. (Found using v185: with the rule's radius of 1.5 mm a Corner Gap
+    // of 0, 0.25 or 0.5 left an open corner of 1.5, 1.75 or 2 mm, which looked as if the gap did nothing; v189 closes
+    // the corner to the gap itself.)
+    private sealed record CornerSaid(double Radius, double Gap, double Angle, int Edges, int Closed, int Kept, CornerReliefKind Relief, double Reach);
+    private CornerSaid? _corner;
+    // (Kept with the result: a result taken from the cache, after Undo or Cancel, did not build the flange again.)
+    object? IBuildState.BuildState { get => _corner; set => _corner = value as CornerSaid; }
     [JsonIgnore]
     public string? DialogNote
     {
         get
         {
             if (_corner is not { } c) return null;
-            string where = Math.Abs(c.Angle - Math.PI / 2) < 1e-9
-                ? $" At a square corner the two walls stand {c.Radius + c.Gap:0.###} mm apart (the bend radius {c.Radius:0.###} mm and the gap {c.Gap:0.###} mm)."
-                : "";
-            return $"Corner Gap: where two flanged edges meet, each wall's bend stops {c.Gap:0.###} mm short of the other's.{where}";
+            if (Corner == SheetCornerType.Open)
+            {
+                string where = Math.Abs(c.Angle - Math.PI / 2) < 1e-9
+                    ? $" At a square corner the two walls stand {c.Radius + c.Gap:0.###} mm apart (the bend radius {c.Radius:0.###} mm and the gap {c.Gap:0.###} mm)."
+                    : "";
+                return $"Corner Type Open (the corner from before): where two flanged edges meet, each wall's bend stops {c.Gap:0.###} mm short of the other's.{where} This flange keeps that corner as built. Choose Butt or Mitre for walls exactly the corner gap apart.";
+            }
+            if (c.Closed == 0)
+                return c.Kept > 0 ? $"No corner here can be closed (an inside corner of the plate, or a flange that stops short of its corner keeps the corner from before)." : null;
+            string how = Corner == SheetCornerType.Mitre ? "both walls cut on the plane between them" : FlipOverlap ? "the wall on the shorter edge runs through" : "the wall on the longer edge runs through";
+            string relief = c.Relief == CornerReliefKind.Tear ? "the bends stop a tear width short of each other" : $"a {c.Relief.ToString().ToLowerInvariant()} corner relief reaching {c.Reach:0.###} mm is cut into the plate";
+            string kept = c.Kept > 0 ? $" {c.Kept} corner{(c.Kept == 1 ? " keeps" : "s keep")} the corner from before (an inside corner of the plate, or a flange that stops short of it)." : "";
+            return $"{c.Closed} corner{(c.Closed == 1 ? "" : "s")}: the walls stand exactly {c.Gap:0.###} mm apart ({how}); {relief}.{kept}";
         }
     }
 
-    /// <summary>Settings of older designs that are not used now (the corner style), kept as read.</summary>
+    // A flange with the corner from before (a design saved before v189) offers to close its corners at one click: Butt,
+    // as a new flange starts. OK keeps it as one undo step; Cancel leaves the corner as it was.
+    [JsonIgnore]
+    public (string Label, string Property, string Value)? NoteAction =>
+        Corner == SheetCornerType.Open && _corner != null ? ("Close the corners (Butt)", nameof(Corner), nameof(SheetCornerType.Butt)) : null;
+
+    /// <summary>Settings of older designs that are not used now, kept as read.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? More { get; set; }
 
     public override string? MissingInput() => Edges.Count == 0 ? "Select a straight edge of a sheet metal plate." : null;
@@ -201,12 +239,7 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote
         SheetWalls.Build(ctx, this, Edges, new WallAsk
         {
             Angle = angle,
-            Radius = rule =>
-            {
-                double r = RuleRadius ? rule.BendRadius : ctx.Length(BendRadius, "Bend Radius");
-                _corner = (r, gap, angle, Edges.Count);   // (for the dialog's note; not part of what is made)
-                return r;
-            },
+            Radius = rule => RuleRadius ? rule.BendRadius : ctx.Length(BendRadius, "Bend Radius"),
             // The flat wall past the bend, from the height and where it is measured from.
             Wall = (rule, r) =>
             {
@@ -226,6 +259,11 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote
             StartOffset = () => ctx.Length(StartOffset, "Offset at Start"),
             EndOffset = () => ctx.Length(EndOffset, "Offset at End"),
             Gap = gap,
+            Corner = Corner,
+            FlipOverlap = FlipOverlap,
+            Relief = rule => RuleCornerRelief ? (rule.CornerRelief, rule.CornerReliefSize) : (CornerRelief, CornerRelief == CornerReliefKind.Tear ? rule.TearWidth : ctx.Length(CornerReliefSize, "Corner Relief Size")),
+            // (For the dialog's note; not part of what is made.)
+            Corners = (closed, kept, radius, kind, reach) => _corner = new CornerSaid(radius, gap, angle, Edges.Count, closed, kept, kind, reach),
         });
     }
 

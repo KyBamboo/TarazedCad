@@ -38,7 +38,8 @@ public sealed class Evaluator
 {
     // Chain hash after a feature → the state after it, its status, and a use stamp for least-recently-used trimming.
     // The states share their (immutable) shapes, so many cached states cost little more than one.
-    private readonly Dictionary<string, (EvalState State, FeatureStatus Status, long Stamp)> _cache = new();
+    // (Settled: what the feature settled while it was built, for features that show it afterwards: IBuildState.)
+    private readonly Dictionary<string, (EvalState State, FeatureStatus Status, long Stamp, object? Settled)> _cache = new();
     // Monotonic counter: a larger stamp means more recently stored or hit.
     private long _stamp;
 
@@ -92,8 +93,9 @@ public sealed class Evaluator
             if (_cache.TryGetValue(key, out var hit))
             {
                 state = hit.State;
-                _cache[key] = (hit.State, hit.Status, ++_stamp);
+                _cache[key] = (hit.State, hit.Status, ++_stamp, hit.Settled);
                 f.Health = hit.Status.Health; f.HealthMessage = hit.Status.Message;
+                if (f is Features.IBuildState kept) kept.BuildState = hit.Settled;
                 statuses.Add(hit.Status with { FromCache = true });
                 chain = key;
                 continue;
@@ -111,6 +113,7 @@ public sealed class Evaluator
                 // the cached states of earlier features are never modified.
                 var next = state.Clone();
                 var ctx = new EvalContext(Kernel, doc, next, f, parameters, Tessellation);
+                if (f is Features.IBuildState fresh) fresh.BuildState = null; // (a failed build settles nothing)
                 Kernel.TakeNotes(); // notes of earlier calls are not this feature's
                 try
                 {
@@ -145,7 +148,8 @@ public sealed class Evaluator
             statuses.Add(status);
             // Failed and suppressed features are cached too (with the unchanged state), so they are not retried until
             // something upstream or in the feature itself changes.
-            _cache[key] = (state, status, ++_stamp);
+            if (status.Health == FeatureHealth.Error && f is Features.IBuildState failed) failed.BuildState = null;
+            _cache[key] = (state, status, ++_stamp, (f as Features.IBuildState)?.BuildState);
             chain = key;
         }
         Trim();

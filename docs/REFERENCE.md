@@ -997,15 +997,18 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     `ops.body.rename(body=, name=)` and `ops.component.rename(component=, name=)` take the shown name as well as
     the key, and say so when there is no such body or component.
   * **Sheet Metal Rule** (`ops.sheet.rule(name=, thickness=, bend_radius=, k_factor=, relief=, relief_width=,
-    relief_depth=, tear_width=, rename_to=)`): the thickness, the inside radius of a bend and the K-factor (where in
+    relief_depth=, tear_width=, corner_relief=, corner_relief_size=, rename_to=)`): the thickness, the inside radius of a bend and the K-factor (where in
     the thickness the sheet keeps its length when bent: 0 the inside face, 1 the outside) that every sheet feature of
-    a body reads, and the relief cut beside a narrow flange (a rectangular notch or a tear). Rules are saved with the
+    a body reads, the relief cut beside a narrow flange (a rectangular notch or a tear), and the corner relief cut
+    where two bends meet at a closed corner (Round, Square or Tear; see Edge Flange). Rules are saved with the
     design; each value is an expression, and `thickness` and `bend_radius` are names inside a rule
     (`bend_radius = thickness`). Changing a rule remakes every part that uses it. `ops.sheet.rule_remove(name=)`
     removes one that nothing uses.
     **Changing the rules in the window.** The rules are in the Browser under **Sheet Metal Rules**, and they are
     changed there, in place (nothing pops up). A click on a rule opens its values under its row: Name, Thickness,
-    Bend Radius, K-Factor, Bend Relief, Relief Width, Relief Depth, Tear Width, then a line saying what they come to
+    Bend Radius, K-Factor, Bend Relief, Relief Width, Relief Depth, Tear Width, Corner Relief (Round, Square or Tear:
+    what an Edge Flange cuts where two bends meet at a closed corner) and Corner Relief Size (how far a round or
+    square relief reaches from the corner point; "thickness + bend_radius" to start), then a line saying what they come to
     and which features use the rule ("1.5 mm thick, bend radius 1.5 mm, K-factor 0.44. Used by Plate."). A value
     typed over is taken at once: the features that use the rule are built again (also the one in an open dialog),
     and each change is one undo step. A new Name is followed by the features that name the rule. **Add rule**, under
@@ -1076,23 +1079,48 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     feature made or of one already unfolded. Countersinks and pockets made BEFORE Unfold are not shown flat (a
     warning says so) and are back after Refold. Both need exact faces. See `samples/sheet_tray.apxs`.
   * **Edge Flange** (`ops.feature.sheet_edge_flange(height=, datum=, angle=, position=, flip=, width_mode=, width=,
-    start_offset=, end_offset=, rule_radius=, bend_radius=, corner_gap=)`): a bend and a flat wall on straight edges
+    start_offset=, end_offset=, rule_radius=, bend_radius=, corner_gap=, corner=, flip_overlap=,
+    rule_corner_relief=, corner_relief=, corner_relief_size=)`): a bend and a flat wall on straight edges
     of a plate or of a wall made before. Pick the edge on the face the wall is to turn toward (Flip Side turns it to
     the other). Height is measured from the outside corner (Outer), the inside corner (Inner) or is the flat wall
     alone (Bend); the angle is 1 to 179 degrees; Position says where the wall stands on the old edge: its outside
     face on it (Material Inside: the plate is cut back and the part does not grow), its inside face on it (Material
     Outside), or the bend beginning at it (Bend Outside). Along the edge it takes the whole edge, a width centred on
     it, or the edge less an offset at each end; beside a flange narrower than its edge the rule's relief is cut.
-    Several edges in one feature are flanged together: where two meet at a corner each wall's bend stops short of
-    the other's by the **Corner Gap** (an open corner), so nothing overlaps; an edge that ends on a bend made before
-    stops the gap short of it too. A wall ends where its bend ends, so at a square corner the two walls stand the
-    bend radius and the gap apart, and the dialog says the figure ("At a square corner the two walls stand 1.75 mm
-    apart (the bend radius 1.5 mm and the gap 0.25 mm)."). The gap is taken off the end of each wall the same
-    whether the radius is the rule's or the feature's own; with a radius of 1.5 mm a gap of 0, 0.25 or 0.5 leaves
-    an opening of 1.5, 1.75 or 2 mm, which is easy to take for no change: for a tighter corner lower the bend
-    radius (in the rule, which can now be changed, or on the feature). The walls are not drawn out past their
-    bends to close the corner to the gap alone: that needs walls whose flat part runs on past the bend, a corner
-    relief, and both laid flat in the pattern, and is not done yet. Refused in words: a curved edge, an edge across the
+    Several edges in one feature are flanged together, and where two meet at a corner the **Corner Type** says how
+    (v189): **Butt** (a new flange's choice): one wall runs through to the corner and the other ends the **Corner
+    Gap** short of its inside face, so the walls stand exactly the gap apart; the wall on the longer edge runs
+    through (on edges of one length, the edge picked first), and **Swap Which Overlaps** swaps them. **Mitre**: both
+    walls are cut on the plane halfway between them (45 degrees at a square corner), the gap measured square across
+    between the two cut faces. Either way the walls run on past the ends of their bends, and each bend stops short
+    of the corner, where a **corner relief** is cut from the plate: **Round** (the rule's starting choice; a quarter
+    round where the two bends begin), **Square**, or **Tear** (no hole: the bends stop the rule's tear width short of
+    each other, the tightest corner). Round and Square reach the **Corner Relief Size** from the corner point (the
+    round's radius, the square's side; the rule's is "thickness + bend_radius"). The relief is the rule's (**Rule's
+    Corner Relief**) unless the feature sets its own (Corner Relief and Relief Size in the dialog). The dialog says
+    what the corners came to ("4 corners: the walls stand exactly 0.25 mm apart (the wall on the longer edge runs
+    through); a round corner relief reaching 3 mm is cut into the plate."). A gap of 0 is taken as typed: the walls
+    touch face to face and are one solid there (a closed corner, ready to weld); laid flat each wall still unrolls
+    with its own bend. The flat pattern lays the longer walls and the reliefs flat, the bend lines where the bends
+    are, and Refold gives the folded part back. A mitred wall is cut on a slant through its thickness: laid flat it
+    is drawn at its full extent (its outside face's) and the flat pattern's notes say it is bevelled.
+    An edge that ends on a bend made before (a second Edge Flange between the first one's walls): the earlier wall
+    runs through, and the new one stops the gap short of it (Mitre acts as Butt there: it would have to cut the
+    earlier feature's wall). Corners that are not square are closed the same way (Mitre cuts on the plane halfway
+    between the two walls); a corner that cannot be closed without the walls running into each other is refused in
+    words that say to choose Corner Type Open or a smaller gap. Mitred walls that lean outward (an angle under 90
+    degrees) fold, but laid flat their slanted outside faces would lie over each other near the corner: the flat
+    pattern says it would overlap itself (choose Butt for such a part). Kept as before (the corner from before, said
+    in the dialog when there is one to close): an inside corner of the plate, a flange that stops short of its
+    corner, and Hem (its return lies back over the plate).
+    **Open** is the corner from before v189: each wall ends with its bend, the bends stopping the Corner Gap short of
+    each other, so at a square corner the walls stand the bend radius AND the gap apart (the dialog says the figure:
+    "At a square corner the two walls stand 2.25 mm apart (the bend radius 2 mm and the gap 0.25 mm)."). **Designs
+    saved before v189 keep their walls exactly as built**: their Edge Flanges open as Corner Type Open. The dialog of
+    such a flange says it keeps that corner as built and has a button under its note, **Close the corners (Butt)**:
+    one click closes them in the preview, OK keeps it as one undo step, Cancel leaves the corner as it was. A script
+    that wants the corner from before says `corner="Open"`.
+    Refused in words: a curved edge, an edge across the
     thickness or where a bend begins, a bevelled plate edge, a height the bend alone uses up, a wall that would run
     into the part.
   * **Flat Pattern** (`ops.feature.sheet_flat_pattern(bodies=, placement=)`): the body laid flat as a body of its

@@ -4,8 +4,9 @@
 #       TarazedCad --script samples/hinged_box.apxs --exec "ops.assembly.explode(amount='100%')" --screenshot exploded.png
 #
 # THE LESSON: a lid on two pivot screws, and why its shape follows from the swing.
-#   1. a tray is one plate and ONE Edge Flange on all four edges: the walls stop a small gap short of each other
-#      (open corners), which is what a press brake needs
+#   1. a tray is one plate and ONE Edge Flange on all four edges. At each corner the long wall runs through and the
+#      short one stops the corner gap (0.25 mm) short of it (Corner Type Butt), with a round relief cut where the two
+#      bends meet, so each wall folds on a press brake without the others in its way
 #   2. the lid is a cover that drops over the tray: its skirts are OUTSIDE the tray's walls, so the lid is the tray's
 #      width plus two thicknesses plus the play, and the pivot screws go through skirt and wall where they overlap
 #   3. everything behind the pivot swings DOWN when the lid opens. So the pivot sits high enough that the lid's back
@@ -130,4 +131,4 @@ ops.assembly.explode_step(name="Nuts in", components=["Right Nut"], direction="-
 ops.assembly.explode_step(name="Lid up", components=["Lid"], direction="+Z", distance="60 mm")
 ops.assembly.explode(amount="0%")
 # Try: ops.assembly.explode(amount="100%")      and      ops.assembly.drive_joint(joint="Hinge", value="110 deg")
-ops.history.mark_version(comment="Hinged box: tray with open corners and a cable slot across a bend, lid on two pivot screws")
+ops.history.mark_version(comment="Hinged box: tray with closed corners and a cable slot across a bend, lid on two pivot screws")

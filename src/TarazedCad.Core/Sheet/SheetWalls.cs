@@ -29,6 +29,15 @@ internal sealed class WallAsk
     public double Gap;
     /// <summary>What the thing is called in messages: "flange" or "hem".</summary>
     public string Noun = "flange";
+    /// <summary>How two of these walls meet at a corner. Open (the corner from before) unless an Edge Flange says otherwise.</summary>
+    public SheetCornerType Corner = SheetCornerType.Open;
+    /// <summary>Butt: swap which wall of each corner runs through (by default the wall on the longer edge does).</summary>
+    public bool FlipOverlap;
+    /// <summary>The corner relief: its kind and how far it reaches, from the rule unless the feature gives its own.</summary>
+    public Func<SheetRuleValues, (CornerReliefKind Kind, double Reach)> Relief = rule => (rule.CornerRelief, rule.CornerReliefSize);
+    /// <summary>Told what the corners came to (for the dialog's note): how many corners were closed to the gap, how many kept
+    /// the corner from before, the bend radius, and the corner relief used.</summary>
+    public Action<int, int, double, CornerReliefKind, double>? Corners;
 }
 
 /// <summary>
@@ -54,6 +63,37 @@ internal static class SheetWalls
         public bool Pulled0, Pulled1;
         public bool Up;
         public Vec2d End0, End1;   // the edge's two ends in the plate's own two directions (to find shared corners)
+        /// <summary>The order it was picked in (at a Butt corner between edges of one length, the one picked first runs through).</summary>
+        public int Index;
+        /// <summary>Whether the flange, before the corners, runs all the way to the start / the end of its edge.</summary>
+        public bool Reaches0, Reaches1;
+        /// <summary>The closed corner (Butt or Mitre) at its start and at its end, or null.</summary>
+        public CornerEnd? Corner0, Corner1;
+        /// <summary>Its wall's inside face (a point on it at the edge's start, and the normal pointing out of the metal
+        /// toward the bend's centre), and its outside face (normal pointing outward).</summary>
+        public Vec3d InPoint, InNormal, OutPoint, OutNormal;
+        /// <summary>How far its wall reaches along the edge (after the corners cut it), from the edge's start.</summary>
+        public double S0, S1;
+    }
+
+    /// <summary>
+    /// One end of a flange whose wall meets another wall at a closed corner (Butt or Mitre): the other wall's two
+    /// faces, how the two meet, the plane the wall is cut on there, and where the corner relief goes.
+    /// </summary>
+    private sealed class CornerEnd
+    {
+        /// <summary>The other flange of this feature, or null when the other wall was made by an earlier flange.</summary>
+        public Place? Partner;
+        public Vec3d OtherIn, OtherInNormal, OtherOut, OtherOutNormal;
+        /// <summary>Butt: this wall runs to the corner (true) or stops the gap short of the other (false).</summary>
+        public bool Running;
+        public bool Mitre;
+        /// <summary>The wall is cut away on the far side of this plane (a point on it, and the normal pointing to the side cut away).</summary>
+        public Vec3d CutPoint, CutNormal;
+        /// <summary>The corner point (where the two bends' starting lines cross) and the two directions from it into the
+        /// plate along those lines, in the plate's own two directions. The relief is cut there, once per corner.</summary>
+        public Vec2d C, EP, EQ;
+        public bool Relief;
     }
 
     public static void Build(EvalContext ctx, Feature self, IReadOnlyList<BodyTopoRef> edges, WallAsk ask)
@@ -78,7 +118,12 @@ internal static class SheetWalls
             var mesh = ctx.MeshOf(body);
             double tol = 1e-6 * Math.Max(1, mesh.Bounds().Diagonal);
             var places = new List<Place>();
-            foreach (var e in group) places.Add(Resolve(ctx, body, mesh, rec, e.Topo, tol, ask.Flip, ask.Noun));
+            foreach (var e in group)
+            {
+                var place = Resolve(ctx, body, mesh, rec, e.Topo, tol, ask.Flip, ask.Noun);
+                place.Index = places.Count;
+                places.Add(place);
+            }
 
             // ---- how much of its edge each flange takes ----
             foreach (var p in places)
@@ -95,15 +140,45 @@ internal static class SheetWalls
                         }
                     case SheetFlangeWidth.Offsets:
                         {
-                            double o0 = ask.StartOffset(), o1 = ask.EndOffset();
-                            if (o0 < 0 || o1 < 0 || o0 + o1 > len - tol) throw new FeatureException($"The offsets ({o0:0.###} and {o1:0.###} mm) leave nothing of the edge ({len:0.###} mm long).");
-                            p.A0 = p.T0 + o0; p.A1 = p.T1 - o1;
+                            double off0 = ask.StartOffset(), off1 = ask.EndOffset();
+                            if (off0 < 0 || off1 < 0 || off0 + off1 > len - tol) throw new FeatureException($"The offsets ({off0:0.###} and {off1:0.###} mm) leave nothing of the edge ({len:0.###} mm long).");
+                            p.A0 = p.T0 + off0; p.A1 = p.T1 - off1;
                             break;
                         }
                     default: p.A0 = p.T0; p.A1 = p.T1; break;
                 }
+                p.Reaches0 = p.A0 - p.T0 < tol; p.Reaches1 = p.T1 - p.A1 < tol;
             }
-            // ---- corners: where two flanged edges of one plate meet, each stops short of the other ----
+
+            // The flange's section, in the plane square to its edge (u outward, v to the side the wall turns): the bend's
+            // centre is at (0, r); its inside arc runs from straight below the centre round by the angle; the wall
+            // starts where the arcs end and runs on along (cos, sin).
+            var c = new Vec2d(0, r);
+            Vec2d Arc(double radius) => c + new Vec2d(Math.Sin(angle), -Math.Cos(angle)) * radius;
+            var dir = new Vec2d(Math.Cos(angle), Math.Sin(angle));
+            Vec2d o1 = Arc(r + t), i1 = Arc(r);
+            // Each wall's two faces, in space: the other wall of a corner is cut against them.
+            foreach (var p in places)
+            {
+                Vec3d AtStart(Vec2d q) => p.Origin + p.Out * (q.X - setback) + p.Side * q.Y;
+                var inFace = p.Out * -Math.Sin(angle) + p.Side * Math.Cos(angle);
+                p.InPoint = AtStart(i1); p.InNormal = inFace;
+                p.OutPoint = AtStart(o1); p.OutNormal = inFace * -1;
+            }
+
+            // ---- corners ----
+            // Closed (Butt, Mitre): where two of these flanges meet at an outward corner of the plate (the corner of a
+            // rectangle, at any angle) and both run to it, each bend stops where the other bend begins, less the
+            // corner relief (so that the bends never touch), and the walls are carried on past their bends to stand
+            // exactly the corner gap apart. Open (the corner from before, and every corner a closed one does not
+            // cover: an inward corner of the plate, a flange that stops short of the corner): each flange stops short
+            // of the other and its wall ends with its bend.
+            bool closing = ask.Corner != SheetCornerType.Open;
+            var (reliefKind, reliefReach) = ask.Relief(rule);
+            if (closing && !(reliefReach > 0)) throw new FeatureException("The corner relief size must be more than 0.");
+            // How far a bend stops short of where the other bend begins at a closed corner.
+            double bendPull = reliefKind == CornerReliefKind.Tear ? rule.TearWidth : reliefReach;
+            int closed = 0, kept = 0;
             foreach (var p in places)
                 foreach (var q in places)
                 {
@@ -111,97 +186,231 @@ internal static class SheetWalls
                     foreach (bool atStart in new[] { true, false })
                     {
                         var corner = atStart ? p.End0 : p.End1;
-                        if (Vec2d.Distance(corner, q.End0) > tol && Vec2d.Distance(corner, q.End1) > tol) continue;
+                        bool qAtStart;
+                        if (Vec2d.Distance(corner, q.End0) <= tol) qAtStart = true;
+                        else if (Vec2d.Distance(corner, q.End1) <= tol) qAtStart = false;
+                        else continue;
                         // Along this edge, away from the corner; and whether the other edge's outward side lies that way
                         // (the corner turns inward) or the other way (an outward corner, as on a rectangle).
                         var along = p.Axis * (atStart ? 1 : -1);
                         double inward = Vec3d.Dot(q.Out, along);
                         double sine = Vec3d.Cross(p.Axis, q.Axis).Length;
-                        if (sine < 1e-6) sine = 1;   // two stretches of one straight edge: only the gap
-                        double pull = (inward > 1e-9 ? Math.Max(0, reach - setback) : inward < -1e-9 ? setback : 0) / sine + gap;
+                        bool straight = sine < 1e-6;
+                        if (straight) sine = 1;   // two stretches of one straight edge: only the gap
+                        bool closes = closing && !straight && inward < -1e-9 && (atStart ? p.Reaches0 : p.Reaches1) && (qAtStart ? q.Reaches0 : q.Reaches1);
+                        double pull;
+                        if (closes)
+                        {
+                            pull = setback / sine + bendPull;
+                            double lp = p.T1 - p.T0, lq = q.T1 - q.T0;
+                            bool first = lp > lq + tol || (Math.Abs(lp - lq) <= tol && p.Index < q.Index);
+                            var ce = new CornerEnd
+                            {
+                                Partner = q, OtherIn = q.InPoint, OtherInNormal = q.InNormal, OtherOut = q.OutPoint, OtherOutNormal = q.OutNormal,
+                                Mitre = ask.Corner == SheetCornerType.Mitre, Running = first != ask.FlipOverlap, Relief = p.Index < q.Index,
+                            };
+                            // The corner point: where the two bends' starting lines cross on the plate.
+                            var pp = p.Plate.Frame;
+                            Vec2d P0 = pp.ToLocal(p.Origin - p.Out * setback), Q0 = pp.ToLocal(q.Origin - q.Out * setback);
+                            Vec2d dp = pp.ToLocal(p.Origin - p.Out * setback + p.Axis) - P0, dq = pp.ToLocal(q.Origin - q.Out * setback + q.Axis) - Q0;
+                            ce.C = Cross2(P0, dp, Q0, dq);
+                            ce.EP = dp * (atStart ? 1 : -1); ce.EQ = dq * (qAtStart ? 1 : -1);
+                            if (atStart) p.Corner0 = ce; else p.Corner1 = ce;
+                            if (ce.Relief) closed++;
+                        }
+                        else
+                        {
+                            pull = (inward > 1e-9 ? Math.Max(0, reach - setback) : inward < -1e-9 ? setback : 0) / sine + gap;
+                            if (closing && !straight && p.Index < q.Index) kept++;
+                        }
                         if (atStart) { p.A0 = Math.Max(p.A0, p.T0 + pull); p.Pulled0 = true; } else { p.A1 = Math.Min(p.A1, p.T1 - pull); p.Pulled1 = true; }
                     }
                 }
-            // An end that sits on the end of a bend made earlier (the corner an earlier flange left) stops a gap short too.
+            // An end that sits on the end of a bend made earlier (the corner an earlier flange left): with the corner from
+            // before it stops a gap short; closed, its bend stops the relief short of the earlier bend and its wall
+            // stops the gap short of the earlier wall, which already runs to the corner (a Butt corner; a Mitre would
+            // have to cut the earlier flange's wall).
             foreach (var p in places)
                 foreach (var b in rec.Bends.Where(b => b.PlateA == p.Plate.Id))
                 {
                     var s0 = p.Plate.Frame.ToLocal(b.Center); var s1 = p.Plate.Frame.ToLocal(b.Center + b.Axis * b.Length);
-                    if (!p.Pulled0 && (Vec2d.Distance(p.End0, s0) < tol || Vec2d.Distance(p.End0, s1) < tol)) { p.A0 = Math.Max(p.A0, p.T0 + gap); p.Pulled0 = true; }
-                    if (!p.Pulled1 && (Vec2d.Distance(p.End1, s0) < tol || Vec2d.Distance(p.End1, s1) < tol)) { p.A1 = Math.Min(p.A1, p.T1 - gap); p.Pulled1 = true; }
+                    foreach (bool atStart in new[] { true, false })
+                    {
+                        if (atStart ? p.Pulled0 : p.Pulled1) continue;
+                        var end = atStart ? p.End0 : p.End1;
+                        if (Vec2d.Distance(end, s0) >= tol && Vec2d.Distance(end, s1) >= tol) continue;
+                        var wallPlate = rec.Plates.FirstOrDefault(x => x.Id == b.PlateB);
+                        bool closes = closing && wallPlate != null && (atStart ? p.Reaches0 : p.Reaches1) && Vec3d.Cross(p.Axis, b.Axis).Length > 1e-6;
+                        double pull = gap;
+                        if (closes)
+                        {
+                            pull = bendPull;
+                            var z = wallPlate!.Frame.ZDir;
+                            // A bend toward the plate's top makes the wall's inside face its top (see the record below).
+                            var inN = b.Up ? z : z * -1;
+                            var ce = new CornerEnd
+                            {
+                                OtherIn = wallPlate.Frame.Origin + z * (b.Up ? 0 : -t), OtherInNormal = inN,
+                                OtherOut = wallPlate.Frame.Origin + z * (b.Up ? -t : 0), OtherOutNormal = inN * -1,
+                                Running = false, Mitre = false, Relief = true,
+                            };
+                            var pp = p.Plate.Frame;
+                            Vec2d P0 = pp.ToLocal(p.Origin - p.Out * setback), dp = pp.ToLocal(p.Origin - p.Out * setback + p.Axis) - P0;
+                            Vec2d B0 = s0, db = (s1 - s0).Normalized();
+                            ce.C = Cross2(P0, dp, B0, db);
+                            ce.EP = dp * (atStart ? 1 : -1);
+                            // Along the earlier bend's starting line, the way into the plate (away from this edge).
+                            var outward2 = pp.ToLocal(p.Origin + p.Out) - pp.ToLocal(p.Origin);
+                            ce.EQ = Vec2d.Dot(db, outward2) < 0 ? db : db * -1;
+                            if (atStart) p.Corner0 = ce; else p.Corner1 = ce;
+                            closed++;
+                        }
+                        if (atStart) { p.A0 = Math.Max(p.A0, p.T0 + pull); p.Pulled0 = true; } else { p.A1 = Math.Min(p.A1, p.T1 - pull); p.Pulled1 = true; }
+                    }
                 }
-            foreach (var p in places)
-                if (p.A1 - p.A0 < Math.Max(tol, 1e-3)) throw new FeatureException($"Nothing is left of a {ask.Noun} between its corners: the edge is too short for the corner gap and the neighbouring flanges.");
 
-            // ---- build: cut the plate back, then join each flange on ----
+            // ---- closed corners: the plane each wall is cut on, and how far the wall reaches ----
+            // The wall's four long edges (its section's corners carried along the edge) meet the plane at some place along
+            // the edge; the wall reaches to the furthest of them, and its bend may not run on past the nearest (a wall
+            // cut back further than its bend would leave the bend standing with nothing on it).
+            Vec2d[] wallSection = { o1, o1 + dir * wall, i1 + dir * wall, i1 };
+            double minSine = 1;
+            foreach (var p in places)
+            {
+                p.S0 = p.A0; p.S1 = p.A1;
+                foreach (bool atStart in new[] { true, false })
+                {
+                    var ce = atStart ? p.Corner0 : p.Corner1;
+                    if (ce == null) continue;
+                    // A point of this wall at its other end: it must be on the side that is kept.
+                    var far = p.OutPoint + p.Axis * (atStart ? p.T1 : p.T0);
+                    if (ce.Mitre)
+                    {
+                        var m = (p.OutNormal - ce.OtherOutNormal).Normalized();
+                        var x0 = OnBoth(p.OutPoint, p.OutNormal, ce.OtherOut, ce.OtherOutNormal);
+                        if (Vec3d.Dot(far - x0, m) < 0) m = m * -1;
+                        ce.CutPoint = x0 + m * (gap / 2); ce.CutNormal = m * -1;
+                    }
+                    else if (ce.Running) { ce.CutPoint = ce.OtherOut; ce.CutNormal = ce.OtherOutNormal; }
+                    else { ce.CutPoint = ce.OtherIn + ce.OtherInNormal * gap; ce.CutNormal = ce.OtherInNormal * -1; }
+                    if (Vec3d.Dot(far - ce.CutPoint, ce.CutNormal) > -tol)
+                        throw new FeatureException($"A {ask.Noun} cannot be closed to the corner gap at this corner (its wall would be cut away along its whole length). Choose Corner Type Open, or a smaller corner gap.");
+                    double nearest = double.PositiveInfinity, furthest = double.NegativeInfinity;
+                    foreach (var q in wallSection)
+                    {
+                        var line = p.Origin + p.Out * (q.X - setback) + p.Side * q.Y;
+                        double dAx = Vec3d.Dot(p.Axis, ce.CutNormal);
+                        if (Math.Abs(dAx) < 1e-9) throw new FeatureException($"A {ask.Noun}'s wall lies along the other wall at a corner and cannot be closed to it. Choose Corner Type Open.");
+                        double sCut = Vec3d.Dot(ce.CutPoint - line, ce.CutNormal) / dAx;
+                        nearest = Math.Min(nearest, atStart ? -sCut : sCut); furthest = Math.Max(furthest, atStart ? -sCut : sCut);
+                    }
+                    if (atStart) { p.S0 = -furthest; p.A0 = Math.Max(p.A0, -nearest); }
+                    else { p.S1 = furthest; p.A1 = Math.Min(p.A1, nearest); }
+                    if (ce.Partner is { } q2) minSine = Math.Min(minSine, Math.Max(0.05, Vec3d.Cross(p.Axis, q2.Axis).Length));
+                }
+            }
+            foreach (var p in places)
+                if (p.A1 - p.A0 < Math.Max(tol, 1e-3)) throw new FeatureException($"Nothing is left of a {ask.Noun} between its corners: the edge is too short for the corner gap, the corner relief and the neighbouring flanges.");
+            ask.Corners?.Invoke(closed, kept, r, reliefKind, reliefReach);
+
             var shape = body.Shape!;
             var plateList = rec.Plates.ToList();
             var bendList = rec.Bends.ToList();
-            foreach (var p in places)
+            var k = ctx.Kernel;
+
+            // The band of plate a bend takes the place of; and beside a flange narrower than its edge, the relief: a
+            // notch (or a slit) that frees the bend from the plate left standing next to it.
+            void CutPlate(Place p)
             {
-                var k = ctx.Kernel;
+                if (!(setback > 1e-12)) return;
                 Vec3d At(double u, double v, double s) => p.Origin + p.Out * u + p.Side * v + p.Axis * s;
-                if (setback > 1e-12)
+                double margin = Math.Min(t, 1.0) * 0.25;
+                var cuts = new List<Shape>();
+                double most = 0;
+                void Cut(double s0, double s1, double depth)
                 {
-                    // The band of plate the bend takes the place of; and beside a flange narrower than its edge, the
-                    // relief: a notch (or a slit) that frees the bend from the plate left standing next to it.
-                    double margin = Math.Min(t, 1.0) * 0.25;
-                    var cuts = new List<Shape>();
-                    double most = 0;
-                    void Cut(double s0, double s1, double depth)
-                    {
-                        if (s1 - s0 < 1e-9 || depth < 1e-12) return;
-                        most += (s1 - s0) * depth * t;
-                        cuts.Add(k.Box(new Frame3d(At(-depth, -t - margin, s0), p.Out, p.Side), depth + margin, t + 2 * margin, s1 - s0));
-                    }
-                    Cut(p.A0, p.A1, setback);
-                    foreach (bool atStart in new[] { true, false })
-                    {
-                        double edgeEnd = atStart ? p.T0 : p.T1, flangeEnd = atStart ? p.A0 : p.A1;
-                        double left = Math.Abs(flangeEnd - edgeEnd);
-                        if (left < 1e-9) continue;
-                        bool pulled = atStart ? p.Pulled0 : p.Pulled1;
-                        // At a corner the whole stretch up to the corner goes (as deep as the bend); elsewhere the relief.
-                        double width = pulled ? left : Math.Min(left, rule.Relief == BendReliefKind.Tear ? rule.TearWidth : rule.ReliefWidth);
-                        double depth = pulled || rule.Relief == BendReliefKind.Tear ? setback : Math.Max(setback, rule.ReliefDepth);
-                        if (atStart) Cut(flangeEnd - width, flangeEnd, depth); else Cut(flangeEnd, flangeEnd + width, depth);
-                    }
-                    double whole = k.MassProperties(shape).Volume;
-                    shape = k.Boolean(BooleanOp.Subtract, shape, cuts);
-                    // The cut takes plate only (the boxes reach past the plate's faces into air): it cannot take more
-                    // metal than the boxes hold of the plate's thickness. More than that is a cut gone wrong, and a
-                    // body made from it would look sound and not be the part.
-                    double taken = whole - k.MassProperties(shape).Volume;
-                    double cutSlack = (k.Capabilities.HasFlag(KernelCaps.ExactBrep) ? 1e-6 : 2e-3) * Math.Max(1, whole);
-                    if (taken > most + cutSlack || taken < -cutSlack)
-                        throw new FeatureException($"Cutting the plate back for the bend went wrong: {taken:0.###} mm³ came off where at most {most:0.###} mm³ could. (The {k.Name} could not make this cut; the body is left as it was.)");
+                    if (s1 - s0 < 1e-9 || depth < 1e-12) return;
+                    most += (s1 - s0) * depth * t;
+                    cuts.Add(k.Box(new Frame3d(At(-depth, -t - margin, s0), p.Out, p.Side), depth + margin, t + 2 * margin, s1 - s0));
                 }
-                // The flange: the bend's arc and the wall as one outline in the plane square to the edge (u outward, v to
-                // the side the wall turns), swept along the edge. The bend's centre is at (0, r); its inside arc runs from
-                // straight below the centre round by the angle.
-                var c = new Vec2d(0, r);
-                Vec2d Arc(double radius) => c + new Vec2d(Math.Sin(angle), -Math.Cos(angle)) * radius;
-                var dir = new Vec2d(Math.Cos(angle), Math.Sin(angle));
-                Vec2d o1 = Arc(r + t), i1 = Arc(r);
-                var outline = new List<Curve2d> { new ArcSeg2d(c, r + t, -Math.PI / 2, angle) };
-                outline.Add(new LineSeg2d(o1, o1 + dir * wall));
-                outline.Add(new LineSeg2d(o1 + dir * wall, i1 + dir * wall));
-                outline.Add(new LineSeg2d(i1 + dir * wall, i1));
-                outline.Add(new ArcSeg2d(c, r, -Math.PI / 2 + angle, -angle));
-                outline.Add(new LineSeg2d(new Vec2d(0, 0), new Vec2d(0, -t)));
-                var start = At(-setback, 0, p.A0);
-                var tool = k.Extrude(new PlanarProfile(new Frame3d(start, p.Out, p.Side), new Region2d(new Loop2d(outline))), 0, p.A1 - p.A0);
+                Cut(p.A0, p.A1, setback);
+                foreach (bool atStart in new[] { true, false })
+                {
+                    double edgeEnd = atStart ? p.T0 : p.T1, flangeEnd = atStart ? p.A0 : p.A1;
+                    double left = Math.Abs(flangeEnd - edgeEnd);
+                    if (left < 1e-9) continue;
+                    bool pulled = atStart ? p.Pulled0 : p.Pulled1;
+                    // At a corner the whole stretch up to the corner goes (as deep as the bend); elsewhere the relief.
+                    double width = pulled ? left : Math.Min(left, rule.Relief == BendReliefKind.Tear ? rule.TearWidth : rule.ReliefWidth);
+                    double depth = pulled || rule.Relief == BendReliefKind.Tear ? setback : Math.Max(setback, rule.ReliefDepth);
+                    if (atStart) Cut(flangeEnd - width, flangeEnd, depth); else Cut(flangeEnd, flangeEnd + width, depth);
+                }
+                double whole = k.MassProperties(shape).Volume;
+                shape = k.Boolean(BooleanOp.Subtract, shape, cuts);
+                // The cut takes plate only (the boxes reach past the plate's faces into air): it cannot take more
+                // metal than the boxes hold of the plate's thickness. More than that is a cut gone wrong, and a
+                // body made from it would look sound and not be the part.
+                double taken = whole - k.MassProperties(shape).Volume;
+                double cutSlack = (k.Capabilities.HasFlag(KernelCaps.ExactBrep) ? 1e-6 : 2e-3) * Math.Max(1, whole);
+                if (taken > most + cutSlack || taken < -cutSlack)
+                    throw new FeatureException($"Cutting the plate back for the bend went wrong: {taken:0.###} mm³ came off where at most {most:0.###} mm³ could. (The {k.Name} could not make this cut; the body is left as it was.)");
+            }
+
+            // The flange: the bend's arc and the wall as one outline in the plane square to the edge, swept along the edge
+            // (the corner from before); or, at a closed corner, the bend swept along its own stretch and the wall
+            // along its longer one, cut on the corner's plane.
+            Shape Tool(Place p)
+            {
+                Vec3d At(double u, double v, double s) => p.Origin + p.Out * u + p.Side * v + p.Axis * s;
+                if (p.Corner0 == null && p.Corner1 == null)
+                {
+                    var outline = new List<Curve2d> { new ArcSeg2d(c, r + t, -Math.PI / 2, angle) };
+                    outline.Add(new LineSeg2d(o1, o1 + dir * wall));
+                    outline.Add(new LineSeg2d(o1 + dir * wall, i1 + dir * wall));
+                    outline.Add(new LineSeg2d(i1 + dir * wall, i1));
+                    outline.Add(new ArcSeg2d(c, r, -Math.PI / 2 + angle, -angle));
+                    outline.Add(new LineSeg2d(new Vec2d(0, 0), new Vec2d(0, -t)));
+                    return k.Extrude(new PlanarProfile(new Frame3d(At(-setback, 0, p.A0), p.Out, p.Side), new Region2d(new Loop2d(outline))), 0, p.A1 - p.A0);
+                }
+                var bendOutline = new List<Curve2d>
+                {
+                    new ArcSeg2d(c, r + t, -Math.PI / 2, angle), new LineSeg2d(o1, i1),
+                    new ArcSeg2d(c, r, -Math.PI / 2 + angle, -angle), new LineSeg2d(new Vec2d(0, 0), new Vec2d(0, -t)),
+                };
+                var bend = k.Extrude(new PlanarProfile(new Frame3d(At(-setback, 0, p.A0), p.Out, p.Side), new Region2d(new Loop2d(bendOutline))), 0, p.A1 - p.A0);
+                // The wall, swept well past each closed corner and then cut on its plane.
+                double past = 4 * (r + t + wall + gap + setback + reliefReach + 1) / minSine;
+                double w0 = p.Corner0 != null ? p.T0 - past : p.A0, w1 = p.Corner1 != null ? p.T1 + past : p.A1;
+                var wallLoop = new Loop2d(new LineSeg2d(o1, o1 + dir * wall), new LineSeg2d(o1 + dir * wall, i1 + dir * wall), new LineSeg2d(i1 + dir * wall, i1), new LineSeg2d(i1, o1));
+                var slab = k.Extrude(new PlanarProfile(new Frame3d(At(-setback, 0, w0), p.Out, p.Side), new Region2d(wallLoop)), 0, w1 - w0);
+                double size = 8 * (past + (w1 - w0) + wall + r + t);
+                var away = new List<Shape>();
+                foreach (var ce in new[] { p.Corner0, p.Corner1 })
+                    if (ce != null) away.Add(HalfSpace(k, ce.CutPoint, ce.CutNormal, size));
+                slab = k.Boolean(BooleanOp.Subtract, slab, away);
+                if (k.Solids(slab).Count != 1) throw new FeatureException($"Cutting a {ask.Noun}'s wall at its corner went wrong (the {k.Name} did not leave one piece). Choose Corner Type Open.");
+                var tool = k.Boolean(BooleanOp.Union, bend, new[] { slab });
+                if (k.Solids(tool).Count != 1) throw new FeatureException($"A {ask.Noun}'s wall did not join its bend at a corner. Choose Corner Type Open.");
+                return tool;
+            }
+
+            // The flange joined on, and the record: the bend, and the wall as a new plate whose top carries on from this
+            // plate's top.
+            void Join(Place p, Shape tool, bool atCorner)
+            {
                 double before = k.MassProperties(shape).Volume, added = k.MassProperties(tool).Volume;
                 shape = k.Boolean(BooleanOp.Union, shape, new[] { tool });
                 double after = k.MassProperties(shape).Volume;
                 // Joined metal is the sum of the two: less means the flange ran into the part.
                 double slack = ctx.Kernel.Capabilities.HasFlag(KernelCaps.ExactBrep) ? 1e-6 : 2e-3;
                 if (before + added - after > slack * Math.Max(1, before + added))
-                    throw new FeatureException($"The {ask.Noun} runs into the part ({before + added - after:0.###} mm³ of it would lie inside metal that is already there). Make it lower or narrower, or turn it to the other side.");
+                    throw new FeatureException($"The {ask.Noun} runs into the part ({before + added - after:0.###} mm³ of it would lie inside metal that is already there). Make it lower or narrower, or turn it to the other side." +
+                        (atCorner ? " (At a closed corner its wall is carried on to the corner: Corner Type Open keeps it to its bend.)" : ""));
                 if (k.Solids(shape).Count != 1) throw new FeatureException($"The {ask.Noun} did not join the plate into one body.");
 
-                // ---- the record: the bend, and the wall as a new plate whose top carries on from this plate's top ----
+                Vec3d At(double u, double v, double s) => p.Origin + p.Out * u + p.Side * v + p.Axis * s;
                 int plateId = plateList.Max(x => x.Id) + 1, bendId = bendList.Count == 0 ? 0 : bendList.Max(x => x.Id) + 1;
+                var start = At(-setback, 0, p.A0);
                 var centre = start + p.Side * r;
                 bendList.Add(new SheetBend(bendId, p.Plate.Id, plateId, centre, p.Axis, p.Out, p.Side, r, angle, p.A1 - p.A0, p.Up, self.Id, self.Name));
                 // In the section's two directions: the wall runs along (cos, sin); its inside face looks back at the bend's
@@ -210,13 +419,97 @@ internal static class SheetWalls
                 Vec3d topNormal = p.Up ? inFace : inFace * -1;
                 var origin = centre + (p.Out * Math.Sin(angle) - p.Side * Math.Cos(angle)) * (p.Up ? r : r + t);
                 var y = Vec3d.Cross(topNormal, wallDir);
-                double along = Vec3d.Dot(y, p.Axis) * (p.A1 - p.A0);   // the wall's extent along its second direction: plus or minus the flange's length
-                var region = new Region2d(Loop2d.Rectangle(new Vec2d(0, Math.Min(0, along)), new Vec2d(wall, Math.Max(0, along))));
+                // The wall's extent along its second direction, from where its bend begins: plus or minus its length (at a
+                // closed corner the wall runs on past its bend).
+                double sign = Vec3d.Dot(y, p.Axis), from = sign * (p.S0 - p.A0), to = sign * (p.S1 - p.A0);
+                var region = new Region2d(Loop2d.Rectangle(new Vec2d(0, Math.Min(from, to)), new Vec2d(wall, Math.Max(from, to))));
                 plateList.Add(new SheetPlate(plateId, new Frame3d(origin, wallDir, y), region, self.Id, self.Name));
             }
+
+            if (places.All(p => p.Corner0 == null && p.Corner1 == null))
+            {
+                // The corner from before: each plate cut back and its flange joined on, one edge after another.
+                foreach (var p in places) { CutPlate(p); Join(p, Tool(p), false); }
+            }
+            else
+            {
+                // Closed corners: the walls reach past their bends, so every plate is cut back first (a cut must not
+                // nick a wall already joined on), then the corner reliefs, then the flanges, which must not run into
+                // one another.
+                var tools = places.Select(Tool).ToList();
+                double sum = tools.Sum(x => k.MassProperties(x).Volume);
+                double together = tools.Count == 1 ? sum : k.MassProperties(k.Boolean(BooleanOp.Union, tools[0], tools.Skip(1).ToList())).Volume;
+                double slack = (k.Capabilities.HasFlag(KernelCaps.ExactBrep) ? 1e-6 : 2e-3) * Math.Max(1, sum);
+                if (sum - together > slack)
+                    throw new FeatureException($"At a corner the {ask.Noun}s' walls would run into each other ({sum - together:0.###} mm³) at this angle with Corner Type {ask.Corner}. Choose Corner Type Open, or a larger corner gap.");
+                foreach (var p in places) CutPlate(p);
+                if (reliefKind != CornerReliefKind.Tear)
+                    foreach (var p in places)
+                        foreach (var ce in new[] { p.Corner0, p.Corner1 })
+                            if (ce is { Relief: true }) CutRelief(p.Plate, ce);
+                for (int i = 0; i < places.Count; i++) Join(places[i], tools[i], places[i].Corner0 != null || places[i].Corner1 != null);
+            }
+
+            // The corner relief: a bite through the plate at the corner point, on the plate's side of the two bends'
+            // starting lines (the bends stop short of it, so it never cuts a bend).
+            void CutRelief(SheetPlate plate, CornerEnd ce)
+            {
+                var fr = plate.Frame;
+                double rho = reliefReach;
+                Vec2d eP = ce.EP.Normalized(), eQ = ce.EQ.Normalized();
+                Loop2d loop;
+                if (reliefKind == CornerReliefKind.Round)
+                {
+                    double a0 = Math.Atan2(eP.Y, eP.X), sweep = Math.Atan2(eQ.Y, eQ.X) - a0;
+                    while (sweep > Math.PI) sweep -= 2 * Math.PI;
+                    while (sweep <= -Math.PI) sweep += 2 * Math.PI;
+                    loop = new Loop2d(new LineSeg2d(ce.C, ce.C + eP * rho), new ArcSeg2d(ce.C, rho, a0, sweep), new LineSeg2d(ce.C + eQ * rho, ce.C));
+                }
+                else
+                {
+                    Vec2d a = ce.C, b = ce.C + eP * rho, d = ce.C + (eP + eQ) * rho, e = ce.C + eQ * rho;
+                    loop = new Loop2d(new LineSeg2d(a, b), new LineSeg2d(b, d), new LineSeg2d(d, e), new LineSeg2d(e, a));
+                }
+                if (!loop.IsCounterClockwise) loop = loop.Reversed();
+                var region = new Region2d(loop);
+                double margin = Math.Min(Math.Min(t, 1.0) * 0.25, r * 0.25);
+                var prism = k.Extrude(new PlanarProfile(new Frame3d(fr.Origin + fr.ZDir * (-t - margin), fr.XDir, fr.YDir), region), 0, t + 2 * margin);
+                double whole = k.MassProperties(shape).Volume;
+                shape = k.Boolean(BooleanOp.Subtract, shape, new[] { prism });
+                double taken = whole - k.MassProperties(shape).Volume, most = ExactRegionBoolean.Area(new List<Region2d> { region }) * t;
+                double cutSlack = (k.Capabilities.HasFlag(KernelCaps.ExactBrep) ? 1e-6 : 2e-3) * Math.Max(1, whole);
+                if (taken > most + cutSlack || taken < -cutSlack)
+                    throw new FeatureException($"Cutting the corner relief went wrong: {taken:0.###} mm³ came off where at most {most:0.###} mm³ could. (The body is left as it was.)");
+            }
+
             ctx.ReplaceBody(body, shape);
             ctx.State.Sheets[body.Key] = new SheetRecord(rule, plateList, bendList);
         }
+    }
+
+    /// <summary>Where two lines of the plate cross: P + dp × λ and Q + dq × μ.</summary>
+    private static Vec2d Cross2(Vec2d P, Vec2d dp, Vec2d Q, Vec2d dq)
+    {
+        double den = dp.X * dq.Y - dp.Y * dq.X;
+        var w = Q - P;
+        return P + dp * ((w.X * dq.Y - w.Y * dq.X) / den);
+    }
+
+    /// <summary>A point on both of two planes (each a point on it and its normal): on the line where they meet.</summary>
+    private static Vec3d OnBoth(Vec3d p1, Vec3d n1, Vec3d p2, Vec3d n2)
+    {
+        double d1 = Vec3d.Dot(n1, p1), d2 = Vec3d.Dot(n2, p2), a = Vec3d.Dot(n1, n1), b = Vec3d.Dot(n1, n2), cc = Vec3d.Dot(n2, n2);
+        double den = a * cc - b * b;
+        return (n1 * (d1 * cc - d2 * b) + n2 * (d2 * a - d1 * b)) / den;
+    }
+
+    /// <summary>A box standing for everything on one side of a plane (a point on it; the normal points into the box).</summary>
+    private static Shape HalfSpace(IGeometryKernel k, Vec3d point, Vec3d normal, double size)
+    {
+        var n = normal.Normalized();
+        var u = Vec3d.Cross(n, Math.Abs(n.X) < 0.9 ? Vec3d.UnitX : Vec3d.UnitY).Normalized();
+        var v = Vec3d.Cross(n, u);
+        return k.Box(new Frame3d(point - u * (size / 2) - v * (size / 2), u, v), size, size, size);
     }
 
     /// <summary>Finds the plate a picked edge belongs to and lays out the directions of its flange.</summary>

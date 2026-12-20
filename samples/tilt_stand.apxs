@@ -7,8 +7,9 @@
 #   2. so the two pivot holes of each part are made by one cut that runs through both sides: they cannot be out of line
 #   3. the angle is held by a clamp screw: one hole in the moving part, and a row of holes in the fixed part on a
 #      circle about the pivot, one for each angle (hole position = pivot + radius x (cos angle, sin angle))
-#   4. where two folds meet at a corner, make them in two steps: the second fits itself between the first two bends
-#      and stops a small gap short of them (an open corner)
+#   4. where two folds meet at a corner, make them in two steps: the second fits itself between the first two bends.
+#      Its wall reaches to a small gap short of the first walls and its bend stops short of theirs, with a round
+#      relief cut where they meet (Corner Type Butt: the walls stand exactly the corner gap apart)
 # The flat patterns need the exact kernel (they are read from exact faces); the folded parts build on any.
 #
 # The base stands on the table (the plane z = 0) with a side plate (an ear) at each end. The cradle is a shallow
@@ -71,7 +72,7 @@ ops.body.rename(body="Body2", name="Cradle")
 ops.select.edges(body="Cradle", kind="Y", near="0, 45, 1.5")
 ops.select.edges(body="Cradle", kind="Y", near="116, 45, 1.5", extend=True)
 ops.feature.sheet_edge_flange(height="cheek", name="Cheeks")
-# ... then the lip, on what is left of the front edge between the two bends. It stops 0.25 mm short of each.
+# ... then the lip, on what is left of the front edge between the two bends. Its wall stops 0.25 mm short of each cheek.
 ops.select.edges(body="Cradle", kind="X", near="58, 0, 1.5")
 ops.feature.sheet_edge_flange(height="lip", name="Lip")
 # The cradle's pivot holes, half way along the cheeks and 16 above the cradle's underside, and its clamp holes,

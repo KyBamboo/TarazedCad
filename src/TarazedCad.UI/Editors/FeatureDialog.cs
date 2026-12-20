@@ -83,8 +83,11 @@ public sealed class FeatureDialog
         // (The inner walls of a hollow Cylinder or Dome likewise: see WallRows.)
         if (f is IInnerWalls walled && s.Rna.Find(nameof(IInnerWalls.InnerWalls))?.IsVisible(f) == true) rows += WallRows.Rows(walled) - 1;
         var msg = s.Message ?? (f as IDialogNote)?.DialogNote;
+        // A note that offers a change at a click (IDialogNoteAction) has its button under the text, inside the box.
+        var noteAction = s.Message == null && msg != null ? (f as IDialogNoteAction)?.NoteAction : null;
         // Messages and notes wrap: the box grows with the text (at least the original 38 px).
         float msgH = msg == null ? 0 : Math.Max(38, p.TextWrapped(msg, new Rect(0, 0, w - 24 - 32, 10000), t.Text, FontSize.Small, draw: false) + 8);
+        if (noteAction != null) msgH += 30;
         // Height = title bar and gap (40) + one row and spacing per visible input + message box + OK/Cancel strip (44).
         // The estimate assumes every input takes one standard row.
         float full = 40 + rows * (t.RowHeight + 4) + 12 + (msg != null ? msgH + 6 : 0) + 44;
@@ -171,7 +174,14 @@ public sealed class FeatureDialog
             var col = s.Health == FeatureHealth.Error ? t.Error : s.Health == FeatureHealth.Warning ? t.Warning : t.TextDim;
             p.FillRoundRect(mr, 4, col.WithAlpha(28));
             Icons.Draw(p, s.Health == FeatureHealth.Error ? "error" : s.Health == FeatureHealth.Warning ? "warning" : "info", new Rect(mr.X + 6, mr.CenterY - 8, 16, 16), col);
-            p.TextWrapped(msg, new Rect(mr.X + 28, mr.Y + 3, mr.W - 32, mr.H), t.Text, FontSize.Small);
+            p.TextWrapped(msg, new Rect(mr.X + 28, mr.Y + 3, mr.W - 32, mr.H - (noteAction != null ? 30 : 0)), t.Text, FontSize.Small);
+            // The note's button: sets the input as its list would, and the preview follows at once.
+            if (noteAction is { } na && ui.Button(new Rect(mr.X + 28, mr.Bottom - 28, Math.Min(mr.W - 36, 7 * na.Label.Length + 24), 24), na.Label, tooltip: "Sets " + (s.Rna.Find(na.Property)?.Label ?? na.Property) + " to " + na.Value + ". OK keeps it (one undo step); Cancel leaves it as it was."))
+            {
+                s.Rna.Find(na.Property)?.Set(f, na.Value);
+                s.Preview();
+                _wb.RequestRedraw();
+            }
             l.Y += msgH + 6;
         }
         EndBody(l.Y + off - body.Y + 6);

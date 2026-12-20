@@ -238,11 +238,13 @@ public static class SheetSamplesTests
         // a skirt of 26: 117.7619.
         FlatIs(s, k, "Lid Flat Pattern", 139 + 2 * ba + 52, 89.5 + ba + 26, 3);
         // The cable slot crosses the back wall's bend: that bend line is drawn in two pieces, either side of the slot,
-        // (136 - 0.5 - 12) / 2 = 61.75 mm each (the wall is the floor's 136 less the corner gap at each end).
+        // (136 - 2 × 2 - 12) / 2 = 60 mm each. The corners are closed (Corner Type Butt, v189): the back wall runs
+        // through, and its bend stops the corner relief's reach (thickness + bend radius = 2) short of each end, where
+        // the side walls' bends begin. (Before v189: the corner gap, 0.25, short of each end: (136 - 0.5 - 12) / 2.)
         var tray = s.State.FlatPatterns[s.Doc.Features.First(f => f.Name == "Tray Flat Pattern").Id];
         var cut = tray.Bends.Where(b => b.Pieces.Count == 2).ToList();
         Assert.Equal(1, cut.Count);
-        Assert.Near(123.5, cut[0].Length, 1e-6, $"[{k}] the back bend line less the slot");
+        Assert.Near(120, cut[0].Length, 1e-6, $"[{k}] the back bend line less the slot");
         // An M3 nut on its screw shares the thread: (pi/4)(3² - 2.459²) × 2.4 = 5.5667 mm³.
         ClearAt(s, k, "hinged box", "Hinge", 2, Math.PI / 4 * (9 - 2.459 * 2.459) * 2.4, new[] { 0.0, 55, 110 });
         // Open at 110 degrees the lid's back corner is the lowest point of the lid: the pivot is 17 off the table,
@@ -279,17 +281,23 @@ public static class SheetSamplesTests
         Assert.Equal("down down down down up up up up", string.Join(" ", flat.Bends.Select(b => b.Up ? "up" : "down").OrderBy(x => x)));
         // The folded tray, by hand:
         //   the section (58 + 116 + 26 + 2 × 0.75 pi) × 220                                   = 45036.7255756
-        //   each end: the floor's whole end edge (116) is cut back 2 (-232); the wall on it is 115.5 wide (the
-        //     corner gaps): a bend (0.75 pi × 115.5) and a wall of 26 (3003): 3043.1404637, twice =  6086.2809274
+        //   each end: the floor's whole end edge (116) is cut back 2 (-232). The end wall meets the back and front
+        //     walls, made before it, at closed corners (Corner Type Butt, v189): they run through, and it stops the
+        //     corner gap (0.25) short of their inside faces (x = 1 and 119), so it is 117.5 wide: 26 × 117.5 = 3055.
+        //     Its bend stops the corner relief's reach (2) short of theirs (x = 2 and 118): 0.75 pi × 112; and a
+        //     quarter round of radius 2 is cut from the floor where the bends meet: -pi at each corner, two.
+        //     3080.6105976, twice                                                               =  6161.2211952
         //   the tool rest: 1.130973 × 220 of wall becomes 0.375 pi × 220 of bend              =    10.3672554
         //   the front hem: wall cut back 1.05 (-231), fold 0.55 pi × 220, return 6 × 220      =  1469.1327111
-        //   the end hems, 115.5 long: (-1.05 + 0.55 pi + 6) × 115.5, twice                    =  1542.5893466
+        //   the end hems, 117.5 long: (-1.05 + 0.55 pi + 6) × 117.5, twice                    =  1569.3008505
         //   the slots: each 22 × 6 + 9 pi = 160.2743339 mm² flat; folded, its 6 × 2.261947 of bend strip is
         //     6 × 0.75 pi of bend: 160.8398206 each, three                                    =  -482.5194618
-        //                                                                                      = 53662.5763543
-        double tray = (200 + 2 * ring) * 220 + 2 * (-232 + 115.5 * (ring + 26)) + 220 * (0.375 * Math.PI - Math.PI / 4 * 1.44)
-            + 220 * (-1.05 + hemRing + 6) + 2 * 115.5 * (-1.05 + hemRing + 6) - 3 * (132 + 9 * Math.PI - 6 * ba + 6 * ring);
-        Assert.Near(53662.5763543, tray, 1e-6);
+        //                                                                                      = 53764.2281265
+        // (Before v189, with the corner from before: the end walls 115.5 wide, their bends as long, no relief, the end
+        // hems 115.5 long: 53662.5763543.)
+        double tray = (200 + 2 * ring) * 220 + 2 * (-232 + 112 * ring + 117.5 * 26 - 2 * Math.PI) + 220 * (0.375 * Math.PI - Math.PI / 4 * 1.44)
+            + 220 * (-1.05 + hemRing + 6) + 2 * 117.5 * (-1.05 + hemRing + 6) - 3 * (132 + 9 * Math.PI - 6 * ba + 6 * ring);
+        Assert.Near(53764.2281265, tray, 1e-6);
         var ec = new EvalContext(s.Kernel, s.Doc, s.State, new RemoveFeature(), s.Result!.Parameters, s.Evaluator.Tessellation);
         var body = s.State.Bodies.First(b => ec.BodyName(b) == "Tray");
         Assert.RelNear(tray, s.Kernel.MassProperties(body.Shape!).Volume, 1e-9, $"[{k}] the tray's volume");

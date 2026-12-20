@@ -28,7 +28,7 @@ using TarazedCad.Testing;
 /// which needs exact faces to read holes and outlines from.
 /// </para>
 /// </remarks>
-public static class SheetMetalTests
+public static partial class SheetMetalTests
 {
     private static Dictionary<string, object?> A(params (string Key, object? Value)[] kv) => kv.ToDictionary(x => x.Key, x => x.Value);
     private static void Ok(OpStatus st, CadSession s) => Kernels.Ok(st, s);
@@ -319,7 +319,7 @@ public static class SheetMetalTests
         //   one millimetre of flange: 3 pi + 16 × 2 = 41.42477796076938 mm³
         //   volume 92 × 52 × 2 + 2 (91.5 + 51.5) × 41.42477796076938 = 9568 + 11847.486496780043 = 21415.486496780043
         Plate(s);
-        Flange(s, new[] { "X: 50, 60, 2", "X: 50, 0, 2", "Y: 0, 30, 2", "Y: 100, 30, 2" }, ("height", "20 mm"), ("name", "Walls"));
+        Flange(s, new[] { "X: 50, 60, 2", "X: 50, 0, 2", "Y: 0, 30, 2", "Y: 100, 30, 2" }, ("height", "20 mm"), ("name", "Walls"), ("corner", "Open"));
         Expect(s, kernel, 9568 + 286 * (Ring90 + 32), new Vec3d(0, 0, 0), new Vec3d(100, 60, 20), "tray");
         Assert.Near(21415.486496780043, Volume(s), kernel == "mesh" ? 60 : 1e-7);
         var flat = Flat(s, kernel);
@@ -337,7 +337,7 @@ public static class SheetMetalTests
         // Two flanges at the corner (100, 60): the base is 96 × 56; the walls stop 0.25 short of its corner:
         // 95.75 and 55.75 long.   volume 96 × 56 × 2 + 151.5 × 41.42477796076938 = 17027.853861056561
         Plate(s);
-        Flange(s, new[] { "X: 50, 60, 2", "Y: 100, 30, 2" }, ("height", "20 mm"));
+        Flange(s, new[] { "X: 50, 60, 2", "Y: 100, 30, 2" }, ("height", "20 mm"), ("corner", "Open"));
         Expect(s, kernel, 10752 + 151.5 * (Ring90 + 32), new Vec3d(0, 0, 0), new Vec3d(100, 60, 20), "two flanges");
         Assert.Near(17027.853861056561, Volume(s), kernel == "mesh" ? 60 : 1e-7);
         // A wider gap moves both walls: 4 mm → 92 and 52 long: 10752 + 144 × 41.42477796076938 = 16717.168026350791.
@@ -349,8 +349,8 @@ public static class SheetMetalTests
         //   base 92 × 52 × 2 = 9568;  walls (200 + 103) × 41.42477796076938 = 12551.707722113122;  22119.707722113122
         s.New();
         Plate(s);
-        Flange(s, new[] { "X: 50, 60, 2", "X: 50, 0, 2" }, ("height", "20 mm"), ("name", "Long"));
-        Flange(s, new[] { "Y: 0, 30, 2", "Y: 100, 30, 2" }, ("height", "20 mm"), ("name", "Short"));
+        Flange(s, new[] { "X: 50, 60, 2", "X: 50, 0, 2" }, ("height", "20 mm"), ("name", "Long"), ("corner", "Open"));
+        Flange(s, new[] { "Y: 0, 30, 2", "Y: 100, 30, 2" }, ("height", "20 mm"), ("name", "Short"), ("corner", "Open"));
         Expect(s, kernel, 9568 + 303 * (Ring90 + 32), new Vec3d(0, 0, 0), new Vec3d(100, 60, 20), "tray in two steps");
         var flat = Flat(s, kernel);
         // Flat area 92 × 52 + 303 × 20.523893421169302 = 11002.739706614299.
@@ -1639,6 +1639,7 @@ public static class SheetMetalTests
     [Test]
     public static void CornerGapIsTakenOffBothWallsWhereverTheRadiusComesFrom() => Kernels.ForEach((s, kernel) =>
     {
+        // Corner Type Open, the corner from before (v189 closes the corner to the gap: SheetMetalTests.Corners.cs).
         // Two edges that meet at a corner of a 100 × 60 plate (rule: 2 thick, radius 2). Each wall's bend stops Corner
         // Gap short of the other's, so a gap wider by d takes d off the end of each wall. That is so with the rule's
         // radius and with a radius of the feature's own alike (asked after using v185, where a small gap looked as
@@ -1651,7 +1652,7 @@ public static class SheetMetalTests
             {
                 s.New();
                 Plate(s);
-                var f = (SheetEdgeFlangeFeature)Flange(s, new[] { "X: 50, 0, 2", "Y: 0, 30, 2" }, ("height", "20 mm"), ("corner_gap", gap), ("rule_radius", !own), ("bend_radius", "0.5 mm"));
+                var f = (SheetEdgeFlangeFeature)Flange(s, new[] { "X: 50, 0, 2", "Y: 0, 30, 2" }, ("height", "20 mm"), ("corner_gap", gap), ("rule_radius", !own), ("bend_radius", "0.5 mm"), ("corner", "Open"));
                 Good(s);
                 volumes.Add(Volume(s));
                 double g = double.Parse(gap.Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);

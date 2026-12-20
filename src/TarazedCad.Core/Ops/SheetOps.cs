@@ -11,6 +11,9 @@ namespace TarazedCad.Core.Ops;
 /// <summary>The bend relief asked for in the rule command: one of the two kinds, or leave the rule's as it is.</summary>
 public enum SheetReliefChoice { Unchanged, Rectangular, Tear }
 
+/// <summary>The corner relief asked for in the rule command: one of the three kinds, or leave the rule's as it is.</summary>
+public enum SheetCornerReliefChoice { Unchanged, Round, Square, Tear }
+
 /// <summary>
 /// Makes a sheet metal rule or changes one: the thickness, inside bend radius and K-factor that every sheet feature
 /// of a body reads, and how a bend is relieved beside a narrow flange. Named by <see cref="Name"/>: an existing
@@ -27,6 +30,8 @@ public sealed class SheetRuleOp : Operator
     [Prop("Relief Width", Description = "Empty: leave as it is.")] public string ReliefWidth { get; set; } = "";
     [Prop("Relief Depth", Description = "From the edge into the plate. Empty: leave as it is.")] public string ReliefDepth { get; set; } = "";
     [Prop("Tear Width", Description = "Empty: leave as it is.")] public string TearWidth { get; set; } = "";
+    [Prop("Corner Relief", Description = "Where two bends meet at a closed corner: a round or square cut into the plate, or a tear (the bends stop the tear width short of each other). Unchanged: leave as it is (a new rule gets Round).")] public SheetCornerReliefChoice CornerRelief { get; set; } = SheetCornerReliefChoice.Unchanged;
+    [Prop("Corner Relief Size", Description = "How far a round or square corner relief reaches from the corner point. Empty: leave as it is.")] public string CornerReliefSize { get; set; } = "";
     [Prop("Rename To", Description = "A new name for the rule (the features that use it follow). Empty: keep the name.")] public string RenameTo { get; set; } = "";
 
     public override OpStatus Invoke(OpContext ctx, OpEvent? ev)
@@ -54,7 +59,7 @@ public sealed class SheetRuleOp : Operator
         int at = doc.SheetMetalRules.FindIndex(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
         // A rule that is there, named with nothing to change, in a window (the console's `ops.sheet.rule(name="X")`):
         // the rule is shown, to be changed in place.
-        bool asksNothing = Relief == SheetReliefChoice.Unchanged && new[] { Thickness, BendRadius, KFactor, ReliefWidth, ReliefDepth, TearWidth, RenameTo }.All(v => v.Trim().Length == 0);
+        bool asksNothing = Relief == SheetReliefChoice.Unchanged && CornerRelief == SheetCornerReliefChoice.Unchanged && new[] { Thickness, BendRadius, KFactor, ReliefWidth, ReliefDepth, TearWidth, CornerReliefSize, RenameTo }.All(v => v.Trim().Length == 0);
         if (at >= 0 && asksNothing && ctx.Ui != null) { ctx.Ui.ShowSheetRules(doc.SheetMetalRules[at].Name); return OpStatus.Cancelled; }
         // The change is made on a copy and checked there; the design's rule is replaced only when all of it is good.
         var rule = at < 0 ? new SheetMetalRule { Name = name } : Serialization.Json.Deserialize<SheetMetalRule>(Serialization.Json.Serialize(doc.SheetMetalRules[at], compact: true))!;
@@ -67,6 +72,8 @@ public sealed class SheetRuleOp : Operator
         if (TearWidth.Trim().Length > 0) rule.TearWidth = TearWidth.Trim();
         if (Relief == SheetReliefChoice.Rectangular) rule.BendRelief = BendReliefKind.Rectangular;
         if (Relief == SheetReliefChoice.Tear) rule.BendRelief = BendReliefKind.Tear;
+        if (CornerRelief != SheetCornerReliefChoice.Unchanged) rule.CornerRelief = CornerRelief switch { SheetCornerReliefChoice.Square => CornerReliefKind.Square, SheetCornerReliefChoice.Tear => CornerReliefKind.Tear, _ => CornerReliefKind.Round };
+        if (CornerReliefSize.Trim().Length > 0) rule.CornerReliefSize = CornerReliefSize.Trim();
         string newName = RenameTo.Trim();
         if (newName.Length > 0 && !string.Equals(newName, rule.Name, StringComparison.Ordinal)) rule.Name = newName;
         // The name must be the rule's own and the values must work out before the rule is kept: a rule that cannot

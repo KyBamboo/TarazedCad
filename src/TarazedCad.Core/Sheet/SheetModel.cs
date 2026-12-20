@@ -21,6 +21,35 @@ public enum BendReliefKind
 }
 
 /// <summary>
+/// What is cut from the plate where two bends meet at a corner, so that the corner can be folded without the two
+/// bends running into each other. Each bend stops short of the corner and the cut is made through the plate there.
+/// </summary>
+public enum CornerReliefKind
+{
+    /// <summary>The bends stop the relief's reach short of the corner point; a round of that radius is cut into the plate there.</summary>
+    Round,
+    /// <summary>The bends stop the relief's reach short of the corner point; a square of that side is cut into the plate there.</summary>
+    Square,
+    /// <summary>The bends stop only the rule's tear width short of where the other begins; nothing more is cut (the tightest corner).</summary>
+    Tear,
+}
+
+/// <summary>How the walls of two flanges meet where their edges meet at a corner of the plate.</summary>
+public enum SheetCornerType
+{
+    /// <summary>
+    /// The corner sheet metal had before December 2026, kept for the designs made with it: each wall ends where its
+    /// bend ends, and its bend stops the corner gap short of the other's, so at a square corner the two walls stand
+    /// the bend radius AND the gap apart.
+    /// </summary>
+    Open,
+    /// <summary>One wall runs to the corner (flush with the other wall's outside face); the other ends the gap short of its inside face.</summary>
+    Butt,
+    /// <summary>Both walls are cut on the plane halfway between them, with the gap between the two cut faces.</summary>
+    Mitre,
+}
+
+/// <summary>
 /// A sheet metal rule: what a sheet of some material and thickness is like to fold. It is kept in the design
 /// (<see cref="Document.SheetMetalRules"/>) and named by the sheet features that use it.
 /// </summary>
@@ -56,6 +85,13 @@ public sealed class SheetMetalRule
     /// <summary>Measured from the edge the flange sits on, into the plate.</summary>
     public string ReliefDepth { get; set; } = "thickness + bend_radius";
     public string TearWidth { get; set; } = "0.25 mm";
+    /// <summary>
+    /// What is cut where two bends meet at a corner (see <see cref="CornerReliefKind"/>). Designs from before
+    /// sheet metal was removed (November 2026) carry this setting and the size under these same names.
+    /// </summary>
+    [JsonConverter(typeof(LenientEnum<CornerReliefKind>))] public CornerReliefKind CornerRelief { get; set; } = CornerReliefKind.Round;
+    /// <summary>How far a round or square corner relief reaches from the corner point (the round's radius, the square's side).</summary>
+    public string CornerReliefSize { get; set; } = "thickness + bend_radius";
     /// <summary>Settings of older designs that are not used now, kept as read.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? More { get; set; }
 
@@ -69,7 +105,8 @@ public sealed class SheetMetalRule
 }
 
 /// <summary>A rule with its expressions worked out: lengths in mm.</summary>
-public sealed record SheetRuleValues(string Name, double Thickness, double BendRadius, double KFactor, BendReliefKind Relief, double ReliefWidth, double ReliefDepth, double TearWidth)
+public sealed record SheetRuleValues(string Name, double Thickness, double BendRadius, double KFactor, BendReliefKind Relief, double ReliefWidth, double ReliefDepth, double TearWidth,
+    CornerReliefKind CornerRelief = CornerReliefKind.Round, double CornerReliefSize = 0)
 {
     /// <summary>The strip of flat sheet a bend uses: angle (radians) × (inside radius + K × thickness).</summary>
     public double BendAllowance(double angle, double radius) => angle * (radius + KFactor * Thickness);
@@ -170,7 +207,9 @@ public static class SheetRules
         if (!(k >= 0 && k <= 1)) throw new FeatureException($"Sheet metal rule '{rule.Name}': the K-factor must lie between 0 (the inside face) and 1 (the outside face).");
         double rw = Eval(rule.ReliefWidth, UnitKind.Length, "Relief Width"), rd = Eval(rule.ReliefDepth, UnitKind.Length, "Relief Depth"), tw = Eval(rule.TearWidth, UnitKind.Length, "Tear Width");
         if (!(rw > 0) || !(tw > 0) || !(rd >= 0)) throw new FeatureException($"Sheet metal rule '{rule.Name}': the relief width and tear width must be more than 0, the relief depth 0 or more.");
-        return new SheetRuleValues(rule.Name, t.Value, r.Value, k, rule.BendRelief, rw, rd, tw);
+        double cs = Eval(rule.CornerReliefSize, UnitKind.Length, "Corner Relief Size");
+        if (!(cs > 0)) throw new FeatureException($"Sheet metal rule '{rule.Name}': the corner relief size must be more than 0.");
+        return new SheetRuleValues(rule.Name, t.Value, r.Value, k, rule.BendRelief, rw, rd, tw, rule.CornerRelief, cs);
     }
 
     /// <summary>

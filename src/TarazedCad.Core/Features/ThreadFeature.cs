@@ -33,6 +33,27 @@ public interface IDialogNote
 }
 
 /// <summary>
+/// Features that settle something while they are built which they show afterwards (the corners an Edge Flange closed,
+/// said in its dialog). A result taken from the evaluator's cache (Undo, Cancel, the timeline rolled back) does not
+/// build the feature again, so the evaluator keeps what was settled with the result and gives it back with it.
+/// </summary>
+public interface IBuildState
+{
+    /// <summary>What the last build settled; null before a build, or when the build failed.</summary>
+    object? BuildState { get; set; }
+}
+
+/// <summary>
+/// Features whose dialog note offers one change at a click: a button under the note sets an input to a value, as
+/// choosing it in its list would. The dialog's OK keeps it as one undo step with the rest of the edit; Cancel drops it.
+/// </summary>
+public interface IDialogNoteAction
+{
+    /// <summary>The button's words, the input it sets (its property name) and the value; null: no button just now.</summary>
+    (string Label, string Property, string Value)? NoteAction { get; }
+}
+
+/// <summary>
 /// Features with a value that follows another until one of its own is typed (a hollow Cylinder's End Thickness
 /// follows its Wall Thickness). Whether it follows is kept as a state, not worked out from the two texts: the dialog
 /// draws a following value as an empty field showing, greyed, what it comes to; emptying the field (or setting the

@@ -272,30 +272,51 @@ public static class SheetRulesUiTests
         var dialog = d.Wb.Dialog.Session!;
         var f = (SheetEdgeFlangeFeature)dialog.Feature;
         Assert.True(f.RuleRadius && f.Edges.Count == 2, "two edges that meet at a corner, the rule's bend radius used");
+        Assert.Equal(SheetCornerType.Butt, f.Corner, "a new flange closes its corner");
         // What a wall is in section: the bend's quarter ring and the flat wall past it (height 20 measured outside).
         double Section(double r) => Math.PI / 4 * ((r + 1.5) * (r + 1.5) - r * r) + 1.5 * (20 - r - 1.5);
-        // With the rule's radius (1.5): a wall ends 3 + gap from the corner, where its bend ends the gap short of
-        // the other wall's bend. A wider gap takes that much off each of the two walls.
+        // Butt (v189): the long wall runs through, the short one ends the gap short of the long wall's inside face,
+        // so the walls stand exactly the gap apart whatever the radius. A wider gap takes that much off the short
+        // wall alone, and off its flat part only (the bends stop at the corner relief, which the gap does not move).
         d.Type("Corner Gap", "0.25", leaveBy: "Height");
         double narrow = Volume(s);
-        Assert.True(d.AllSaid.Contains("the two walls stand 1.75 mm apart (the bend radius 1.5 mm and the gap 0.25 mm)"), d.AllSaid);
+        Assert.True(d.AllSaid.Contains("1 corner: the walls stand exactly 0.25 mm apart"), d.AllSaid);
         d.Type("Corner Gap", "3", leaveBy: "Height");
         Assert.Equal(FeatureHealth.Ok, dialog.Health, dialog.Message ?? "");
         double wide = Volume(s);
-        Assert.RelNear(2 * 2.75 * Section(1.5), narrow - wide, 2e-2, "the rule's radius: 2.75 mm more gap is off the end of both walls");
-        Assert.True(d.AllSaid.Contains("the two walls stand 4.5 mm apart (the bend radius 1.5 mm and the gap 3 mm)"), d.AllSaid);
-
-        // With a radius of its own (0.5), the same: the gap does as much. What differs is how much of the opening
-        // the gap is: 0.25 of 0.75 here, where it was 0.25 of 1.75 with the rule's radius.
+        Assert.RelNear(2.75 * 1.5 * (20 - 1.5 - 1.5), narrow - wide, 2e-2, "the rule's radius: 2.75 mm more gap is off the short wall");
+        Assert.True(d.AllSaid.Contains("1 corner: the walls stand exactly 3 mm apart"), d.AllSaid);
+        // With a radius of its own (0.5), the same: the gap does as much, and is the whole opening again.
         f.RuleRadius = false; f.BendRadius = "0.5 mm";
         dialog.Preview();
         d.Frame(); d.Frame();
         d.Type("Corner Gap", "0.25", leaveBy: "Height");
         double ownNarrow = Volume(s);
-        Assert.True(d.AllSaid.Contains("the two walls stand 0.75 mm apart (the bend radius 0.5 mm and the gap 0.25 mm)"), d.AllSaid);
+        Assert.True(d.AllSaid.Contains("1 corner: the walls stand exactly 0.25 mm apart"), d.AllSaid);
         d.Type("Corner Gap", "3", leaveBy: "Height");
         double ownWide = Volume(s);
-        Assert.RelNear(2 * 2.75 * Section(0.5), ownNarrow - ownWide, 2e-2, "a radius of its own: the same 2.75 mm is off the end of both walls");
+        Assert.RelNear(2.75 * 1.5 * (20 - 0.5 - 1.5), ownNarrow - ownWide, 2e-2, "a radius of its own: the same 2.75 mm is off the short wall");
+
+        // Corner Type Open, the corner from before: a wall ends 3 + gap from the corner with the rule's radius (1.5),
+        // where its bend ends the gap short of the other wall's bend. A wider gap takes that much off each of the two
+        // walls; with a radius of its own (0.5) the gap does as much, but is 0.25 of an opening of 0.75.
+        d.Pick("Corner Type", "Open");
+        d.Type("Corner Gap", "0.25", leaveBy: "Height");
+        ownNarrow = Volume(s);
+        Assert.True(d.AllSaid.Contains("the two walls stand 0.75 mm apart (the bend radius 0.5 mm and the gap 0.25 mm)"), d.AllSaid);
+        d.Type("Corner Gap", "3", leaveBy: "Height");
+        ownWide = Volume(s);
+        Assert.RelNear(2 * 2.75 * Section(0.5), ownNarrow - ownWide, 2e-2, "Open, a radius of its own: 2.75 mm off the end of both walls");
+        f.RuleRadius = true;
+        dialog.Preview();
+        d.Frame(); d.Frame();
+        d.Type("Corner Gap", "0.25", leaveBy: "Height");
+        narrow = Volume(s);
+        Assert.True(d.AllSaid.Contains("the two walls stand 1.75 mm apart (the bend radius 1.5 mm and the gap 0.25 mm)"), d.AllSaid);
+        d.Type("Corner Gap", "3", leaveBy: "Height");
+        wide = Volume(s);
+        Assert.RelNear(2 * 2.75 * Section(1.5), narrow - wide, 2e-2, "Open, the rule's radius: 2.75 mm off the end of both walls");
+        Assert.True(d.AllSaid.Contains("the two walls stand 4.5 mm apart (the bend radius 1.5 mm and the gap 3 mm)"), d.AllSaid);
         d.Wb.Dialog.Cancel();
         d.Frame();
     }

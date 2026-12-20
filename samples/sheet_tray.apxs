@@ -5,7 +5,9 @@
 #   1. CONTOUR FLANGE makes a sheet from its SIDE VIEW: an open chain of straight lines. Each line is a plate, each
 #      corner a bend of the rule's radius. Here the metal goes to the inside of the chain, so the lines drawn are the
 #      tray's OUTSIDE sizes. The longest line (the floor) is the plate the part lies on when it is laid flat
-#   2. the result is a sheet metal body like any other: the two end walls are an ordinary Edge Flange on it
+#   2. the result is a sheet metal body like any other: the two end walls are an ordinary Edge Flange on it. Where
+#      an end wall meets the back and front walls (made before it) they run through, and it stops the corner gap
+#      short of them (Corner Type Butt), with a round relief cut in the floor where the bends meet
 #   3. BEND folds a plate along one straight sketch line that runs right across it. No sheet is added or lost: the
 #      strip one bend allowance wide under the line becomes the bend, so the flat pattern does not change. A line
 #      that stops short of the edges, or that crosses another bend, is refused in words

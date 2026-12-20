@@ -22,6 +22,7 @@ internal static class SheetRulesUi
     private static string? _saidFor;
 
     private static readonly string[] Reliefs = { "Rectangular", "Tear" };
+    private static readonly string[] CornerReliefs = { "Round", "Square", "Tear" }; // (in the order of CornerReliefKind)
 
     /// <summary>The values of the chosen rule, as rows; returns the rule's name as it now is (it may have been renamed or removed: null).</summary>
     public static string? Draw(Layout l, Workbench wb, string chosen)
@@ -57,6 +58,12 @@ internal static class SheetRulesUi
         Field("Relief Width", "relief_width", rule.ReliefWidth, "relief_width", (r, v) => { r.ReliefWidth = v; return r; }, "The width of a rectangular relief.");
         Field("Relief Depth", "relief_depth", rule.ReliefDepth, "relief_depth", (r, v) => { r.ReliefDepth = v; return r; }, "How far a relief goes from the edge into the plate.");
         Field("Tear Width", "tear_width", rule.TearWidth, "tear_width", (r, v) => { r.TearWidth = v; return r; }, "The width of a tear relief's slit.");
+        // Where two bends meet at a closed corner (an Edge Flange with Corner Type Butt or Mitre), unless the flange sets its own.
+        var (_, cw) = l.PropRow("Corner Relief", 0.5f);
+        int corner = (int)rule.CornerRelief;
+        int nc = ui.Dropdown(cw, "sheetrule:corner_relief", corner, CornerReliefs, "Where two bends meet at a closed corner (Edge Flange, Corner Type Butt or Mitre): a round hole, a square one, or a tear (the bends stop a tear width short of each other).");
+        if (nc != corner && nc >= 0) { Said = null; Run(wb, "sheet.rule", new() { ["name"] = name, ["corner_relief"] = CornerReliefs[nc] }); }
+        Field("Corner Relief Size", "corner_relief_size", rule.CornerReliefSize, "corner_relief_size", (r, v) => { r.CornerReliefSize = v; return r; }, "How far a round or square corner relief reaches from the corner point: the round's radius, the square's side. \"thickness + bend_radius\" to follow the sheet.");
 
         // What the rule comes to, and who uses it.
         at = doc.SheetMetalRules.FindIndex(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
