@@ -140,6 +140,63 @@ public static class HollowCylinderUiTests
     }
 
     /// <summary>
+    /// Shell's inner walls (v193) are the same rows: offered while Shells is 1, and Shells and Gap offered while there
+    /// are none, so the shells inside are said one way at a time (all alike, or each its own gap and thickness).
+    /// </summary>
+    [Test]
+    public static void TheShellHasTheSameRowsWhileShellsIsOne()
+    {
+        var painter = new AddonWorkspaceTests.NoPainter { Said = new List<string>() };
+        var ui = new Ui(painter, Theme.Light);
+        using var session = new CadSession(KernelFactory.CreateMeshKernel());
+        var view = new View3DEditor(null, new RoutePipeDialogTests.NoGpu());
+        var wb = new Workbench(session, ui, new AddonWorkspaceTests.NoPlatform(), view);
+        var screen = new Rect(0, 0, 1440, 900);
+        void Frame(Action? input = null)
+        {
+            painter.Said!.Clear();
+            ui.In.BeginFrame(); ui.In.Time += 0.016;
+            input?.Invoke();
+            ui.BeginFrame(); wb.Frame(screen); ui.EndFrame();
+        }
+        void Click(Rect r)
+        {
+            Frame(() => { ui.In.Mouse = new Vec2f(r.X + r.W / 2, r.Y + r.H / 2); });
+            Frame(() => { ui.In.Pressed[0] = true; ui.In.Down[0] = true; });
+            Frame(() => { ui.In.Down[0] = false; ui.In.Released[0] = true; });
+            Frame();
+        }
+        bool Says(string word) => painter.Said!.Contains(word);
+        Frame(); Frame();
+        Assert.True(session.Call("feature.box", new Dictionary<string, object?> { ["length"] = "60 mm", ["width"] = "40 mm", ["height"] = "30 mm" }) == TarazedCad.Core.Ops.OpStatus.Finished);
+        Assert.True(session.Call("select.faces", new { Body = session.State.Bodies.Single().Key, Normal = "-Z" }) == TarazedCad.Core.Ops.OpStatus.Finished);
+        Assert.True(wb.Call("feature.shell", null, invoke: true));
+        Frame(); Frame();
+        var f = (ShellFeature)wb.Dialog.Session!.Feature;
+        Assert.True(Says("Shells") && Says("Inner walls: none") && Says("Add inner wall"), $"Shells and the rows: {string.Join(" | ", painter.Said!.Where(t => t.Length < 40))}");
+        Assert.True(!Says("Gap"), "one shell: no Gap");
+
+        // A row: the inner wall as thick as the shell, as far in; Shells goes while there is one.
+        Click(WallRows.Drawn["add"]);
+        Assert.Equal("2 2", f.InnerWalls);
+        Frame();
+        Assert.True(WallRows.Drawn.ContainsKey("gap0") && WallRows.Drawn.ContainsKey("thickness0"), "the wall has a row");
+        Assert.True(!Says("Shells"), "Shells is not offered beside the rows");
+
+        // Taken out: Shells is back. Shells above 1: Gap, and no rows.
+        Click(WallRows.Drawn["del0"]);
+        Assert.Equal("", f.InnerWalls);
+        Frame();
+        Assert.True(Says("Shells"), "Shells is back");
+        f.Shells = 3;
+        wb.Dialog.Session.Preview();
+        Frame(); Frame();
+        Assert.True(Says("Gap") && !Says("Add inner wall") && WallRows.Drawn.Count == 0, "Shells 3: Gap, no rows");
+        wb.Dialog.Cancel();
+        Frame();
+    }
+
+    /// <summary>
     /// End Thickness as it is used at the dialog (v185 had the inner caps jump when Wall Thickness passed a typed End
     /// Thickness): empty it follows the wall and shows what it comes to; typed it stays typed, also when equal, and
     /// sweeping the wall past it moves nothing but the walls; emptied it follows again.

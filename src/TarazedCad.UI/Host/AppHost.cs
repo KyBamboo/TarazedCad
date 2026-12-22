@@ -36,6 +36,12 @@ public sealed class AppHostOptions
     public bool Welcome;
     /// <summary>Log file of this session (shown in About), if any.</summary>
     public string? LogPath;
+    /// <summary>
+    /// Feature dialogs work their previews out apart from the window also in a screenshot run (an interactive window
+    /// always does; a screenshot run otherwise does not, so that what it shoots is each preview done): for a picture
+    /// of the window while a slow preview is still being worked out.
+    /// </summary>
+    public bool BackgroundPreviews;
 }
 
 /// <summary>

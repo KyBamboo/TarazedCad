@@ -872,13 +872,14 @@ public static class BlendSurveyTests
         (body, edges, name) = Case(29, 4);
         said = Assert.Throws<KernelException>(() => k.Chamfer(Own(body), edges, 0.8));
         Assert.True(said.Message.Contains("its faces do not close into a body"), name + ": " + said.Message);
-        // And what OpenCascade makes soundly is still taken: a slot plate with a ball, every edge (corners of
-        // three chamfers where the face two of them share is the ball, which the Tarazed kernel does not make
-        // yet). (Until v115 this was the foot of a block on a frustum, in v115 the drilled block with a post cut
-        // out through the hole, in v116 the same with a cone cut out, from then until v156 a drilled block with
-        // another block joined on, three of its edges, and until v192 a tapered oval with a ring-shaped groove
-        // cut in it, every edge: all of which the Tarazed kernel now chamfers itself.)
-        (body, edges, name) = Case(70, 4);
+        // And what OpenCascade makes soundly is still taken: a knob with a cone, the cone's foot on the knob's side
+        // (the face across each end of it is narrower than the chamfer, which the Tarazed kernel does not make yet).
+        // (Until v115 this was the foot of a block on a frustum, in v115 the drilled block with a post cut out
+        // through the hole, in v116 the same with a cone cut out, from then until v156 a drilled block with another
+        // block joined on, three of its edges, early in v192 a tapered oval with a ring-shaped groove cut in it,
+        // every edge, and then a slot plate with a ball, every edge: all of which the Tarazed kernel now chamfers
+        // itself.)
+        (body, edges, name) = Case(163, 0);
         var made = k.Chamfer(Own(body), edges, 0.8);
         Assert.False(((HybridShape)made).IsNative, name + ": made by OpenCascade");
         Assert.True(k.MassProperties(made).Volume < K.Brep.MassProperties(body).Volume, name);
@@ -1872,8 +1873,9 @@ public static class BlendSurveyTests
         //     sides next to it going from P1 to Y1 and from P2 to Y2;
         //  2. the side lies on ONE of the body's own surfaces and is straight on it: on a flat face the straight
         //     line from P1 to P2; on a cylinder, a cone or a ring the line whose two measures on that surface
-        //     (the angle round the axis, and the height along it or the angle round the tube) change in step.
-        //     On a ball (which has no axis of its own) and on a fitted surface "straight in the face's own
+        //     (the angle round the axis, and the height along it or the angle round the tube) change in step; on a
+        //     ball the line whose longitude and latitude round the ball's axis, as the body's surface carries it,
+        //     change in step (the author's ruling, 21 Dec 2026). On a fitted surface "straight in the face's own
         //     measure" says nothing that can be asked without the kernel: no rule, and the side stays a fault;
         //  3. P1 is the chamfer's size from one of the body's edges on that surface, P2 from another, and the two
         //     edges meet at a corner of the body;
@@ -1909,7 +1911,7 @@ public static class BlendSurveyTests
                     var along = (p2 - p1).Normalized();
                     bent = places.Max(q => (q - p1 - along * Vec3d.Dot(q - p1, along)).Length);
                 }
-                else if (shared is CylinderSurface or ConeSurface or TorusSurface)
+                else if (shared is CylinderSurface or ConeSurface or TorusSurface or SphereSurface)
                 {
                     var uvs = new List<Vec2d>();
                     foreach (var q in places)

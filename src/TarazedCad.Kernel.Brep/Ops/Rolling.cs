@@ -206,6 +206,21 @@ internal static class Rolling
     /// way, so that nothing made before is made another way.
     /// </summary>
     [ThreadStatic] internal static bool WallsTakenWhole;
+    /// <summary>
+    /// The surfaces of the patches a corner was cut back (or filled up) to, by BrepKernel.PatchedCorners. An edge
+    /// whose run ends on one of them is rolled, whatever its kind: its chamfer has to end on the patch, and only the
+    /// rolled chamfer finds where it meets a surface of any kind there (an exact tool runs on past a corner only where
+    /// every edge there is of one kind). Set only by that way, so that nothing made before is made another way.
+    /// </summary>
+    [ThreadStatic] internal static List<Surface>? Patches;
+
+    /// <summary>Whether an edge's run ends on one of <see cref="Patches"/>: one of its ends is a corner of such a face.</summary>
+    internal static bool EndsOnPatch(BrepShape shape, Edge e)
+    {
+        if (Patches is not { Count: > 0 } patches) return false;
+        var ends = Run(shape, e) is { } run && !run.Closed ? new[] { run.Links[0].From, run.Links[^1].Forward ? run.Links[^1].E.V1 : run.Links[^1].E.V0 } : new[] { e.V0, e.V1 };
+        return shape.Faces.Any(f => patches.Any(p => ReferenceEquals(p, f.Surface)) && f.Loops.Any(l => l.Coedges.Any(c => ends.Any(v => ReferenceEquals(c.Start, v)))));
+    }
 
     /// <summary>
     /// Whether a round of this radius along an edge's run, taken by itself on the body as it is, can end where
@@ -2926,6 +2941,13 @@ internal static class Rolling
             double Through1(Face f, double v, Vec3d p) =>
                 end.Smooth != null && ReferenceEquals(f, end.Third) && (atStart ? v > vShared : v < vShared) ? -size : Left(end, f, p);
             double Out(double u, double v) { var p = s.At(u, v); return end.Fan.Max(f => Through1(f, v, p)); }
+            // (An end that runs out through one of the patches a corner was cut back or filled up to (Patches): the
+            // patch is a ruled surface that twists, and the round's line along the run, at one place across it, may
+            // pass through its surface carried on past the patch's outline before and after it reaches the patch
+            // itself; the patch's own crossing is the one nearest the run's end. So there the way out is looked for
+            // from the far end inwards, as below. At 70.4 of the list, a slot's rim chamfered up to the patch on a
+            // ball, the line crosses three times, and the place taken jumped from one crossing to another.)
+            bool fromTheEnd = Patches is { Count: > 0 } patches && end.Fan.Any(f => patches.Any(x => ReferenceEquals(x, f.Surface)));
             // Where the round's surface passes out through the faces at the end, at one place across it, and the
             // direction there of the curve in which it meets the face it passes through.
             (double V, Vec3d P) Where(double u)
@@ -2934,7 +2956,7 @@ internal static class Rolling
                 if (end.Smooth != null && u == shared) return (vShared, s.At(u, vShared));
                 double a = vIn, b = vOut, ga = Out(u, a), gb = Out(u, b);
                 if (!(gb > 0)) throw NotYet("a round that does not run out cleanly through the face at the end of the edge");
-                if (!(ga < 0))
+                if (!(ga < 0) || fromTheEnd)
                 {
                     // A face at the end that is curved (the round of another edge, run out through here) is the
                     // body's skin only as far as that face goes; its surface goes on, and a place well inside the

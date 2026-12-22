@@ -38,6 +38,13 @@ public sealed class EvalBody
     public string CreatedBy { get; }
     /// <summary>Creation order across the timeline (used for default names Body1, Body2, ...).</summary>
     public int Order { get; }
+    /// <summary>
+    /// How the body has been moved as a whole since it was made (v193): the Moves and Copies, Aligns, Scales, pattern and
+    /// mirror copies and moves into another component it has had, applied in turn; the identity for a body never moved.
+    /// A face or edge picked on it is noted in its own frame (<see cref="TopoNote"/>), so the pick still holds when a
+    /// Move before it later turns the body another way.
+    /// </summary>
+    public Mat4d Placed { get; internal set; } = Mat4d.Identity;
     /// <summary>Colour from an imported file.</summary>
     public ColorRgba? SourceColor { get; init; }
     public string? SourceName { get; init; }
@@ -134,7 +141,7 @@ public sealed class EvalBody
         var body = new EvalBody(Key, shape, ComponentId, CreatedBy, Order)
         {
             SourceColor = SourceColor, SourceName = SourceName, SourceMaterial = SourceMaterial, SourceMesh = SourceMesh?.Transformed(moved),
-            SourceFaceColors = Moved(SourceFaceColors, moved), FacePaint = FacePaintMoved(moved),
+            SourceFaceColors = Moved(SourceFaceColors, moved), FacePaint = FacePaintMoved(moved), Placed = moved * Placed,
         };
         if (moved.IsRigid)
             lock (_gate)
@@ -143,7 +150,7 @@ public sealed class EvalBody
     }
 
     public EvalBody WithShape(Shape shape) => new(Key, shape, ComponentId, CreatedBy, Order)
-    { SourceColor = SourceColor, SourceName = SourceName, SourceMaterial = SourceMaterial, SourceMesh = SourceMesh, SourceFaceColors = SourceFaceColors, FacePaint = FacePaint };
+    { SourceColor = SourceColor, SourceName = SourceName, SourceMaterial = SourceMaterial, SourceMesh = SourceMesh, SourceFaceColors = SourceFaceColors, FacePaint = FacePaint, Placed = Placed };
 
     /// <summary>The imported face colours of this body moved by <paramref name="m"/> (for copies and patterns).</summary>
     public IReadOnlyList<(TopoRef Face, ColorRgba Color)>? SourceFaceColorsMoved(Mat4d m) => Moved(SourceFaceColors, m);

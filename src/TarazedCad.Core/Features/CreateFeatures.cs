@@ -513,7 +513,9 @@ public abstract class PrimitiveFeature : Feature
         var face = selection.OfKind(SelKind.Face).FirstOrDefault();
         if (face?.Topo != null)
         {
-            Plane = PlaneRef.OfFace(face.Key, face.Topo.Value);
+            // Noted as a sketch's face is (v193), so the primitive stays on it when the part is moved, resized or turned.
+            var body = state.Body(face.Key);
+            Plane = PlaneRef.OfFace(face.Key, face.Topo.Value, body?.CachedMesh is { } mesh ? TopoNote.OfFace(mesh, face.Index, body.Placed) : null);
             // Joined to the body it stands on when that body is of its own component (see ProfileFeature).
             if (state.Body(face.Key)?.ComponentId == ComponentId) Operation = FeatureOperation.Join;
             return true;

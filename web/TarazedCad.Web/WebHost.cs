@@ -113,6 +113,12 @@ public static partial class WebHost
         // The viewport is created before the workbench, which attaches itself to it in its constructor.
         _view3d = new View3DEditor(null, _gpu);
         _wb = new Workbench(_session, _ui, _services, _view3d);
+        // Feature dialogs work their previews out between frames, a feature or more at a time (one thread here: the
+        // work is sliced, SlicedWork), so the page draws and answers while a slow one is worked out, and a newer
+        // change drops it at the next feature. One long feature still holds the page while it runs.
+        Core.Session.SlicedWork.Required = true;
+        _wb.Wake = RequestFrame;
+        _wb.BackgroundPreviews = true;
         StartKeeping();
         _wb.DisplayInfo = () => $"{WebGlGpu.Version}\nin a Web Worker · display scale {_pixelRatio * 100:F0}% · UI scale {Scale() * 100:F0}%" + (_storage.Length > 0 ? "\nStorage: " + _storage : "")
             + "\nThis page: the whole program runs in your browser. Your files stay on your computer; nothing is uploaded."

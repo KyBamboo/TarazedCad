@@ -370,6 +370,8 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     /// </summary>
     internal BrepShape CombineUnchecked(BooleanOp op, BrepShape result, BrepShape t, bool touchOnly = false, Face? onlyCutter = null)
     {
+        // Every combining of two bodies starts here, the long ways' many ones too: where work no longer wanted stops.
+        KernelWork.Check();
         List<Solid> solids;
         // Two bodies that stand end to end on one flat face are joined there, with nothing to cut (see EndToEnd);
         // what comes of it is checked like any other join below, and if it is not right the general way is taken.
@@ -422,6 +424,7 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
 
     public Shape Fillet(Shape shape, IReadOnlyList<int> edges, double radius)
     {
+        KernelWork.Check();
         _bossSaid = null;
         Rolling.Folded = null;
         try
@@ -543,12 +546,19 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     /// </summary>
     public Shape Chamfer(Shape shape, IReadOnlyList<int> edges, double distance, double? distance2 = null)
     {
+        KernelWork.Check();
         try { return Blended(shape, edges, distance, false, distance2); }
         // Last of all, where every way has said no: corners whose patch is made by cutting the corner back to it
         // first (see PatchedCorners). Tried only here, so that nothing made before is made another way.
-        // (Only for the refusal it answers: a chamfer that does not run out through the face at the end of its
-        // edge, which is where the third edge's chamfer at such a corner stops.)
-        catch (KernelException e) when (distance2 == null && distance > 0 && e.Message.Contains("does not run out through the face at the end of the edge") && shape is BrepShape body && PatchedCorners(body, edges, distance) is { } patched) { return patched; }
+        // (Only for the refusals it answers: a chamfer that does not run out through the face at the end of its
+        // edge, which is where the third edge's chamfer at such a corner stops; and an edge that the round does not
+        // end on, which is the refusal at the foot of a ball standing in a slot (70.4 of the list), where the third
+        // edge, the slot's rim, is one the exact tools take: for that refusal, only where a corner's third edge is
+        // such an edge, so that the many refusals in those words elsewhere (a thread's corners) are not slowed by
+        // a second try that cannot come out.)
+        catch (KernelException e) when (distance2 == null && distance > 0 && shape is BrepShape body
+            && (e.Message.Contains("does not run out through the face at the end of the edge") ? PatchedCorners(body, edges, distance)
+                : e.Message.Contains("an edge that the round does not end on") ? PatchedCorners(body, edges, distance, exactThirdOnly: true) : null) is { } patched) { return patched; }
     }
 
     /// <summary>
@@ -1835,7 +1845,9 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     /// 2026-12-20). A corner that is to have a flat facet is not made this way.
     /// </para>
     /// </remarks>
-    internal BrepShape? PatchedCorners(BrepShape body, IReadOnlyList<int> edges, double size)
+    /// <param name="exactThirdOnly">Only where at least one corner's third edge is one the exact tools take (Blend's: the
+    /// rolled chamfer does not want it), as at 70.4's slot rims; null at once otherwise.</param>
+    internal BrepShape? PatchedCorners(BrepShape body, IReadOnlyList<int> edges, double size, bool exactThirdOnly = false)
     {
         try
         {
@@ -1878,7 +1890,7 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
                 var two = here.Where(x => !ReferenceEquals(x, f)).ToList();
                 corners.Add((v, f, two[0], two[1], outside[here.IndexOf(two[0])]));
             }
-            if (corners.Count == 0) return null;
+            if (corners.Count == 0 || (exactThirdOnly && corners.All(c => Rolling.Wants(body, c.F, null, true)))) return null;
             var now = body;
             var patches = new List<(Surface Patch, List<Surface> Walls)>();
             foreach (var (v, f, a, b, likesOut) in corners)
@@ -1956,10 +1968,12 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
             var left = now.Edges();
             var numbers = Enumerable.Range(0, left.Count).Where(i => left[i].Curve != null && !left[i].IsDegenerate && picked.Any(old => LiesAlong(left[i], old, near))).ToList();
             bool was = Rolling.WallsTakenWhole;
+            var hadPatches = Rolling.Patches;
             Rolling.WallsTakenWhole = true;
+            Rolling.Patches = patches.Select(x => x.Patch).ToList();
             BrepShape made;
             try { made = S(Blended(now, numbers, size, false, null)); }
-            finally { Rolling.WallsTakenWhole = was; }
+            finally { Rolling.WallsTakenWhole = was; Rolling.Patches = hadPatches; }
             // Of each piece: the patch and nothing else, with its four sides; the cross-sections taken away.
             foreach (var (patch, walls) in patches)
             {
@@ -2721,7 +2735,7 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
                         var now = Now(e);
                         bool turns = round && Rolling.Turns(body, now, Known, Asked);
                         if (turns != turning) continue;
-                        if (!Rolling.Wants(body, now, Known, !round, Asked)) { rest.Add(e); continue; }
+                        if (!Rolling.Wants(body, now, Known, !round, Asked) && !Rolling.EndsOnPatch(body, now)) { rest.Add(e); continue; }
                         // (A straight edge already cut back: left until the edges cut back are done, on the second
                         // try. See below.)
                         if (round && now.Curve is Line3 && !ReferenceEquals(now, e))

@@ -210,6 +210,7 @@ public static partial class WebHost
         var notes = new List<string>();
         int rank = 3;
         for (int i = 0; i < 3; i++) Frame();
+        SweepSettle();
         if (session.ActiveEdit is { } edit)
         {
             // A feature's dialog: what it says is missing, then OK as the button would.
@@ -240,6 +241,23 @@ public static partial class WebHost
         for (int i = 0; i < 2; i++) Frame();
         outcome += "\t" + string.Join(" / ", notes);
         return rank;
+    }
+
+    /// <summary>
+    /// A dialog's preview still being worked out between frames (CadSession.Background) is worked out to its end
+    /// before the dialog is read and OK pressed, as a visitor would wait for it: the page's own loop works it a slice
+    /// at a time between frames, but the sweep is one call long and that loop does not run meanwhile. (Without this
+    /// a preview of more than a few hundredths of a second still said "Working it out…" when the sweep read the
+    /// dialog, OK only waited for it, and the operator was tried again with every selection.) At most a minute.
+    /// </summary>
+    private static void SweepSettle()
+    {
+        var clock = Stopwatch.StartNew();
+        while (_session!.Background.Busy && clock.Elapsed.TotalSeconds < 60)
+        {
+            Core.Session.SlicedWork.Slice(0.040);
+            Frame();
+        }
     }
 
     private static void SweepPutAway()

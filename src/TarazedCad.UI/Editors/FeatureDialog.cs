@@ -172,8 +172,11 @@ public sealed class FeatureDialog
         {
             var mr = new Rect(Rect.X + 12, l.Y + 2, w - 24, msgH);
             var col = s.Health == FeatureHealth.Error ? t.Error : s.Health == FeatureHealth.Warning ? t.Warning : t.TextDim;
+            // While the preview is worked out apart from the window the box says so, in the accent colour: the view
+            // still shows the preview of an earlier change.
+            if (s.Working != null) col = t.Accent;
             p.FillRoundRect(mr, 4, col.WithAlpha(28));
-            Icons.Draw(p, s.Health == FeatureHealth.Error ? "error" : s.Health == FeatureHealth.Warning ? "warning" : "info", new Rect(mr.X + 6, mr.CenterY - 8, 16, 16), col);
+            Icons.Draw(p, s.Working != null ? "clock" : s.Health == FeatureHealth.Error ? "error" : s.Health == FeatureHealth.Warning ? "warning" : "info", new Rect(mr.X + 6, mr.CenterY - 8, 16, 16), col);
             p.TextWrapped(msg, new Rect(mr.X + 28, mr.Y + 3, mr.W - 32, mr.H - (noteAction != null ? 30 : 0)), t.Text, FontSize.Small);
             // The note's button: sets the input as its list would, and the preview follows at once.
             if (noteAction is { } na && ui.Button(new Rect(mr.X + 28, mr.Bottom - 28, Math.Min(mr.W - 36, 7 * na.Label.Length + 24), 24), na.Label, tooltip: "Sets " + (s.Rna.Find(na.Property)?.Label ?? na.Property) + " to " + na.Value + ". OK keeps it (one undo step); Cancel leaves it as it was."))
@@ -205,6 +208,13 @@ public sealed class FeatureDialog
     internal static string? OffNote(Core.Features.Feature f) =>
         Core.Registry.FeatureSets.OwnerOfFeatureType(f.Info.IdName) is { } set && !Core.Registry.FeatureSets.IsOn(set.Id) ? $"{set.Name} is off (Settings > Features)" : null;
 
-    public void Commit() { Session?.Commit(); Close(); _wb.RequestRedraw(); }
+    public void Commit()
+    {
+        Session?.Commit();
+        // OK pressed while the preview is still being worked out: the dialog stays, saying so, and closes once it is
+        // done (Draw closes it when the session is no longer open).
+        if (Session is { IsOpen: true, CommitWaiting: true }) { _wb.RequestRedraw(); return; }
+        Close(); _wb.RequestRedraw();
+    }
     public void Cancel() { Session?.Cancel(); Close(); _wb.RequestRedraw(); }
 }

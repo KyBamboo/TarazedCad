@@ -212,7 +212,7 @@ public sealed class ComponentFromBodiesFeature : Feature
                 SourceMesh = same ? b.SourceMesh : b.SourceMesh?.Transformed(m),
                 PoseSource = same ? b.PoseSource : null, PosePart = same ? b.PosePart : -1,
                 SourceFaceColors = same ? b.SourceFaceColors : b.SourceFaceColorsMoved(m),
-                FacePaint = same ? b.FacePaint : b.FacePaintMoved(m),
+                FacePaint = same ? b.FacePaint : b.FacePaintMoved(m), Placed = same ? b.Placed : m * b.Placed,
             };
             ctx.State.ReplaceBody(moved);
         }

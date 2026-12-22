@@ -40,6 +40,7 @@ public sealed partial class CadSession : IDisposable
     {
         Kernel = kernel;
         Evaluator = new Evaluator(kernel);
+        Background = new BackgroundRecompute(this);
         Doc = document ?? new Document();
         var json = Snapshot();
         var root = History.Append("New design", json, HistoryKind.Open, Doc.Features.Count);
@@ -49,6 +50,8 @@ public sealed partial class CadSession : IDisposable
 
     public IGeometryKernel Kernel { get; }
     public Evaluator Evaluator { get; }
+    /// <summary>How a feature dialog's preview is worked out apart from the window, when the window asks for it.</summary>
+    public BackgroundRecompute Background { get; }
     /// <summary>
     /// The design being edited. Replaced as a whole by undo, redo, open and new (see <see cref="DocumentReplaced"/>).
     /// </summary>

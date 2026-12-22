@@ -83,7 +83,7 @@ public sealed class EvalContext
             PlaneRefKind.OriginYZ => Frame3d.YZ,
             PlaneRefKind.Construction => State.Construction.TryGetValue(r.FeatureId ?? "", out var c) && c.Kind == ConstructionKind.Plane
                 ? c.Plane : throw new FeatureException($"Construction plane '{r.FeatureId}' is missing."),
-            PlaneRefKind.Face => FacePlane(r.BodyKey!, r.Face!.Value),
+            PlaneRefKind.Face => FacePlane(r.BodyKey!, r.Face!.Value, r.FaceNote),
             PlaneRefKind.Custom => r.Frame ?? Frame3d.XY,
             _ => Frame3d.XY,
         };
@@ -91,9 +91,9 @@ public sealed class EvalContext
     }
 
     /// <summary>Frame on a planar body face: normal = outward face normal, origin = projection of the world origin.</summary>
-    public Frame3d FacePlane(string bodyKey, TopoRef face)
+    public Frame3d FacePlane(string bodyKey, TopoRef face, TopoNote? note = null)
     {
-        var (body, mesh, idx) = ResolveTopo(bodyKey, face);
+        var (body, mesh, idx) = ResolveTopo(bodyKey, face, note);
         var mf = mesh.Faces[idx];
         if (mf.Kind != SurfaceKind.Plane) throw new FeatureException($"Face {idx} of {BodyName(body)} is not planar.");
         // The kernel's exact plane normal when it reported one, else the normal averaged from the face's triangles.
@@ -103,8 +103,18 @@ public sealed class EvalContext
         var plane = new Plane3d(p, n);
         // Origin at the foot of the perpendicular from the component origin, not at the face centroid: it depends only
         // on the plane, so it stays put when the face is resized. Built in component space, then moved to world.
-        var origin = plane.Project(Vec3d.Zero);
-        var frame = Frame3d.FromNormal(origin, n);
+        Frame3d frame;
+        if (note?.Since(body.Placed) is { } since)
+        {
+            // The body was moved as a whole since the face was picked (a Move before the sketch turned it another
+            // way): the frame the face had then, carried along with it, so what stands on the face keeps its place on
+            // it and turns with it. The frame then is made as below, on the face's plane moved back by that motion.
+            var back = since.Inverse();
+            var n0 = back.TransformNormal(n);
+            var then = Frame3d.FromNormal(new Plane3d(back.TransformPoint(p), n0).Project(Vec3d.Zero), n0);
+            frame = Frame3d.FromNormal(plane.Project(since.TransformPoint(then.Origin)), n, since.TransformVector(then.XDir));
+        }
+        else frame = Frame3d.FromNormal(plane.Project(Vec3d.Zero), n);
         return world.IsIdentity ? frame : frame.Transformed(world);
     }
 
@@ -206,6 +216,13 @@ public sealed class EvalContext
         // Order of attempts: the stored index if it still fits, then any region that fits (the list was renumbered).
         if (r.Region >= 0 && r.Region < regions.Count && Close(regions[r.Region])) return r.Region;
         for (int i = 0; i < regions.Count; i++) if (Close(regions[i])) return i;
+        // Nothing is where the picked region was, but the region in its place in the list (the list is ordered by
+        // position) is exactly its size: the picked region carried along unchanged when the sketch's geometry moved
+        // together (a hole drawn on projected edges, when the part it was drawn on is moved). It is taken before the
+        // hint point below: that point stays where the region was, inside the region that was around it, and a cut
+        // took that whole region instead of the hole. (Found in v193: holes in a sheet metal plate, drawn on its
+        // projected outline, and the plate moved by its sketch; the plate was cut away and only the holes' discs left.)
+        if (r.Region >= 0 && r.Region < regions.Count && Math.Abs(regions[r.Region].Area() - r.Area) <= 1e-6 * Math.Max(r.Area, 1e-9) + 1e-12) return r.Region;
         // Geometry changed size (e.g. a dimension edit): fall back to the region containing the hint point,
         // preferring the smallest one (an island rather than the region around it).
         int best = -1; double bestArea = double.MaxValue;
@@ -258,11 +275,24 @@ public sealed class EvalContext
     /// first guess: TopoResolver checks it against the stored hint point and direction and otherwise picks the closest
     /// matching face or edge.
     /// </remarks>
-    public (EvalBody Body, ShapeMesh Mesh, int Index) ResolveTopo(string bodyKey, TopoRef r)
+    public (EvalBody Body, ShapeMesh Mesh, int Index) ResolveTopo(string bodyKey, TopoRef r, TopoNote? note = null)
     {
         var body = Body(bodyKey);
         var mesh = MeshOf(body);
-        var idx = TopoResolver.Resolve(mesh, r);
+        // With a note of which face or edge it was (v193): the one still where it was picked (whatever its index now:
+        // an upstream change that left it in place must not hand it to another face that took its place among the
+        // body's faces), else the one the note names while the note fits the body; otherwise, and for picks without a
+        // note (designs saved before), by where it was, as before.
+        // A note taken in the body's own frame looks for the pick carried along with the body by how it has been moved
+        // as a whole since (a Move before it turned another way): where the pick was is then where it is now.
+        int idx;
+        if (note == null) idx = TopoResolver.Resolve(mesh, r);
+        else
+        {
+            if (note.Since(body.Placed) is { } since) r = TopoNote.Moved(r, since);
+            int at = TopoResolver.At(mesh, r);
+            idx = at >= 0 ? at : note.Find(mesh, r.Hint, body.Placed) ?? TopoResolver.Resolve(mesh, r);
+        }
         var count = r.Kind == TopoKind.Face ? mesh.Faces.Count : mesh.Edges.Count;
         if (idx < 0 || idx >= count) throw new FeatureException($"A selected {r.Kind.ToString().ToLowerInvariant()} of {BodyName(body)} can no longer be found. Re-select it.");
         return (body, mesh, idx);
@@ -327,6 +357,7 @@ public sealed class EvalContext
         var copy = AddBody(shape, source.ComponentId, color: source.SourceColor, material: source.SourceMaterial, sourceMesh: source.SourceMesh?.Transformed(moved),
             faceColors: source.SourceFaceColorsMoved(moved));
         copy.FacePaint = source.FacePaintMoved(moved);
+        copy.Placed = moved * source.Placed;
         Threads.ThreadService.OnBodyCopied(State, source.Key, copy.Key, moved);
         Sheet.SheetService.OnBodyCopied(State, source.Key, copy.Key, moved);
         return copy;
@@ -641,7 +672,11 @@ public sealed class EvalContext
         // Split-off pieces get keys derived from the original body's key and this feature, so they are stable across
         // recomputes. Which lump comes first is the kernel's order.
         for (int i = 1; i < lumps.Count; i++)
-            keys.Add(AddBody(lumps[i], target.ComponentId, $"{target.Key}/{Feature.Id}.{i}").Key);
+        {
+            var piece = AddBody(lumps[i], target.ComponentId, $"{target.Key}/{Feature.Id}.{i}");
+            piece.Placed = target.Placed; // placed as the body it came from (a face picked on it is noted in that frame)
+            keys.Add(piece.Key);
+        }
         return keys;
     }
 

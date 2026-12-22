@@ -22,6 +22,8 @@ public sealed class FeatureEditSession
     private bool _done;
     // Whether Preview has run once: the first run is the dialog opening, the later ones are changes of an input.
     private bool _previewed;
+    // OK pressed while the preview was still being worked out apart from the window: done once it is ready.
+    private bool _commitWhenReady;
 
     internal FeatureEditSession(CadSession session, Feature feature, bool isNew)
     {
@@ -35,9 +37,29 @@ public sealed class FeatureEditSession
     public bool IsOpen => !_done;
     public string Title => IsNew ? Feature.Info.DisplayName : $"Edit {Feature.Name}";
     public RnaStruct Rna => RnaStruct.For(Feature.GetType());
-    /// <summary>Last evaluation message for this feature (shown in the dialog).</summary>
-    public string? Message => Feature.HealthMessage ?? Feature.MissingInput();
-    public FeatureHealth Health => Feature.Health;
+    /// <summary>Last evaluation message for this feature (shown in the dialog); while the preview is still being worked out, that it is.</summary>
+    public string? Message => Working ?? Feature.HealthMessage ?? Feature.MissingInput();
+    public FeatureHealth Health => Working != null ? FeatureHealth.Ok : Feature.Health;
+
+    /// <summary>
+    /// While the preview of the latest change is worked out apart from the window (CadSession.Background), what the
+    /// dialog says instead of the feature's message: "Working it out…", how long it has taken once it is a second,
+    /// and that OK, pressed meanwhile, will be done when it is ready. Null when the preview is shown.
+    /// </summary>
+    public string? Working
+    {
+        get
+        {
+            var bg = _session.Background;
+            if (_done || !bg.Busy) return null;
+            var s = bg.Seconds;
+            var text = s >= 1 ? $"Working it out… {s:0} s" : "Working it out…";
+            return _commitWhenReady ? text + " OK when it is ready." : text;
+        }
+    }
+
+    /// <summary>Whether OK was pressed while the preview was still being worked out (it is done once it is ready).</summary>
+    public bool CommitWaiting => _commitWhenReady && !_done;
     public event Action? Updated;
 
     internal void Start()
@@ -66,16 +88,40 @@ public sealed class FeatureEditSession
         Preview();
     }
 
-    /// <summary>Re-evaluates after direct changes to <see cref="Feature"/> (e.g. viewport selection).</summary>
+    /// <summary>
+    /// Re-evaluates after direct changes to <see cref="Feature"/> (e.g. viewport selection). Where the window asks for
+    /// it (CadSession.Background), the work is done apart from the window: the dialog says "Working it out…" until it
+    /// is ready, and a newer change drops it.
+    /// </summary>
     public void Preview()
     {
         if (_done) return;
-        var result = _session.Recompute();
         // What the feature settles from its inputs as they now stand (Feature.OnInputs); if that changed it, once more.
         var what = _previewed ? InputsEvent.Changed : IsNew ? InputsEvent.Made : InputsEvent.Opened;
         _previewed = true;
-        if (result.Before.TryGetValue(Feature.Id, out var before) && Feature.OnInputs(_session.Doc, before, what)) _session.Recompute();
+        Evaluate(() =>
+        {
+            var result = _session.Recompute();
+            if (result.Before.TryGetValue(Feature.Id, out var before) && Feature.OnInputs(_session.Doc, before, what))
+                Evaluate(() => { _session.Recompute(); Shown(); });
+            else Shown();
+        });
+    }
+
+    // Works the design out and then does what follows: at once (as always), or, where the window asks for previews
+    // apart from it and this one is not quick, once it is ready.
+    private void Evaluate(Action then)
+    {
+        var bg = _session.Background;
+        if (!bg.Enabled || bg.Ask(() => { if (!_done) then(); })) { then(); return; }
+        Updated?.Invoke(); // the dialog now says it is working
+    }
+
+    // The preview of the latest change is shown: the dialog follows, and an OK pressed while it was worked out is done.
+    private void Shown()
+    {
         Updated?.Invoke();
+        if (_commitWhenReady && !_done) { _commitWhenReady = false; Commit(); }
     }
 
     /// <summary>
@@ -84,6 +130,8 @@ public sealed class FeatureEditSession
     public void Commit()
     {
         if (_done) return;
+        // Still being worked out: done when the preview is ready (the dialog stays, and says so).
+        if (_session.Background.Busy) { _commitWhenReady = true; Updated?.Invoke(); return; }
         _done = true;
         var doc = _session.Doc;
         if (!IsNew) doc.Marker = _markerBefore;
@@ -104,6 +152,7 @@ public sealed class FeatureEditSession
     {
         if (_done) return;
         _done = true;
+        _session.Background.Drop(); // whatever is being worked out apart from the window is not wanted
         _session.ActiveEdit = null;
         // Restore the exact document state from before the dialog opened.
         var restored = Json.Deserialize<Data.Document>(_before);

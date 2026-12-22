@@ -204,16 +204,24 @@ public enum ShellDirection { Inside, Outside }
 
 /// <summary>Hollow a body, optionally removing faces (Fusion Shell).</summary>
 [Feature("shell", "Shell", Category = "Modify", Icon = "shell", Order = 30, Description = "Hollow a body with a wall thickness.")]
-public sealed class ShellFeature : Feature
+public sealed class ShellFeature : Feature, IInnerWalls
 {
     [Prop("Faces to Remove", Subtype = PropSubtype.TopoSelection)] public List<BodyTopoRef> Faces { get; set; } = new();
     [Prop("Body", Subtype = PropSubtype.BodySelection, Description = "Body to hollow when no face is removed.")] public List<string> Bodies { get; set; } = new();
     [Prop("Thickness", Subtype = PropSubtype.Distance)] public Expr Thickness { get; set; } = "2 mm";
     [Prop("Direction")] public ShellDirection Direction { get; set; } = ShellDirection.Inside;
-    [Prop("Shells", Min = 1, Max = 50, ShowIf = "Direction=Inside", Description = "How many shells, one inside the other, each a body of its own with the same wall thickness (2: a shell with a second, smaller one inside it).")]
+    [Prop("Shells", Min = 1, Max = 50, ShowIf = "Direction=Inside & !InnerWalls", Description = "How many shells, one inside the other, each a body of its own with the same wall thickness (2: a shell with a second, smaller one inside it). For shells each with its own thickness and gap, leave this at 1 and add them under Inner Walls.")]
     public int Shells { get; set; } = 1;
-    [Prop("Gap", Subtype = PropSubtype.Distance, ShowIf = "Direction=Inside & Shells!=1", Description = "The space between one shell and the next one inside it.")]
+    [Prop("Gap", Subtype = PropSubtype.Distance, ShowIf = "Direction=Inside & Shells!=1 & !InnerWalls", Description = "The space between one shell and the next one inside it.")]
     public Expr Gap { get; set; } = "0.5 mm";
+
+    // Shells inside the first, each with its own gap and thickness (the author, Dec 2026: "once there is more than one shell
+    // there needs to be separate adjustment for each inner shell with spacing"), kept and shown as the hollow
+    // Cylinder's and the Dome's inner walls are (HollowWalls.cs; rows in the dialog). The other way to have inner
+    // shells, Shells and Gap (all alike), is offered while there are none here, and this while Shells is 1 (v193).
+    [Prop("Inner Walls", ShowIf = "Direction=Inside & Shells=1", Description = "Shells inside the first, outermost first, each a body of its own: 'gap thickness' in mm with ';' between them (the gap is the clear space to the shell outside it). Example: 1 2; 0.5 1.5")]
+    public string InnerWalls { get; set; } = "";
+    Expr IInnerWalls.WallThickness => Thickness;
 
     public override string? MissingInput() => Faces.Count == 0 && Bodies.Count == 0 ? "Select faces to remove or a body." : null;
 
@@ -228,6 +236,35 @@ public sealed class ShellFeature : Feature
     {
         var t = ctx.Length(Thickness, "Thickness");
         if (t <= 0) throw new FeatureException("Thickness must be positive.");
+        // The shells inside the first, as where each begins (its depth below the skin) and its wall: all alike by
+        // Shells and Gap, or each its own by Inner Walls (the gap is the clear space to the shell outside it).
+        var layers = new List<(double From, double Wall)>();
+        bool rows = false;
+        if (Direction == ShellDirection.Inside)
+        {
+            var inner = InnerWallList.Parse(InnerWalls);
+            if (inner.Count > 0 && Shells > 1)
+                throw new FeatureException($"Shells is {Shells} and Inner Walls gives {inner.Count} more: say the shells inside one way, Shells and Gap (all alike) or Inner Walls (each its own gap and thickness), and set Shells to 1 for Inner Walls.");
+            if (inner.Count > 0)
+            {
+                rows = true;
+                double end = t;
+                for (int n = 1; n <= inner.Count; n++)
+                {
+                    var w = inner[n - 1];
+                    if (w.Gap < 0) throw new FeatureException($"Gap {n} cannot be less than 0.");
+                    if (!(w.Thickness > 0)) throw new FeatureException($"Thickness {n} must be more than 0.");
+                    layers.Add((end + w.Gap, w.Thickness));
+                    end += w.Gap + w.Thickness;
+                }
+            }
+            else if (Shells > 1)
+            {
+                double gap = ctx.Length(Gap, "Gap");
+                if (!(gap > 0)) throw new FeatureException("The gap between the shells must be positive.");
+                for (int i = 1; i < Shells; i++) layers.Add((i * (t + gap), t));
+            }
+        }
         // The kernel takes a signed thickness: positive = wall grows inwards from the outer skin, negative = outwards.
         if (Direction == ShellDirection.Outside) t = -t;
         // Bodies with removed faces become open shells; a body listed with no face removed becomes a closed hollow (an
@@ -241,36 +278,43 @@ public sealed class ShellFeature : Feature
             double wall = t;
             // The body's skin to a depth: all of it that lies within that distance of the faces that stay.
             Shape To(double depth) => Hollowed(ctx, body, faces, depth, () => ctx.Kernel.Shell(body.Shape, faces, depth));
-            if (Direction == ShellDirection.Outside || Shells <= 1) { ctx.ReplaceBody(body, To(wall)); continue; }
+            if (Direction == ShellDirection.Outside || layers.Count == 0) { ctx.ReplaceBody(body, To(wall)); continue; }
 
             // Shells one inside the other (an igloo in an igloo): the first is the skin to the depth of one wall; each
-            // next one starts a wall and a gap deeper and is what lies between its two depths, the skin to the
-            // deeper less the skin to the shallower. Every one has the faces that were removed open, as the first
-            // has, and stands where it would if the others were not there. The first keeps the body's name and
-            // look; the others are bodies of their own.
-            double gap = ctx.Length(Gap, "Gap");
-            if (!(gap > 0)) throw new FeatureException("The gap between the shells must be positive.");
+            // next one starts its gap deeper than the one outside it ends and is what lies between its two depths,
+            // the skin to the deeper less the skin to the shallower. Every one has the faces that were removed open,
+            // as the first has, and stands where it would if the others were not there. The first keeps the body's
+            // name and look; the others are bodies of their own.
             var shells = new List<Shape> { To(wall) };
-            for (int i = 1; i < Shells; i++)
+            for (int i = 1; i <= layers.Count; i++)
             {
-                double from = i * (wall + gap);
+                var (from, thick) = layers[i - 1];
+                // How a shell is named in what is said: by its number of the count Shells asked for, or as its row.
+                string which = rows ? $"inner wall {i}" : $"shell {i + 1} of {Shells}";
                 Shape outer, inner;
-                try { outer = To(from + wall); inner = To(from); }
+                try { outer = To(from + thick); inner = To(from); }
                 // (A kernel's broken body, caught by Hollowed, says nothing about room: that is told as what it is.)
                 catch (FeatureException e) when (e.Message.Contains("did not come out right"))
-                { throw new FeatureException($"Shell: shell {i + 1} of {Shells}, which would lie {from:0.###} to {from + wall:0.###} mm in, could not be made. The {(i == 1 ? "first shell" : $"first {i} shells")} can: set Shells to {i}. ({e.Message})"); }
+                {
+                    throw new FeatureException($"Shell: {which}, which would lie {from:0.###} to {from + thick:0.###} mm in, could not be made. The {(i == 1 ? "first shell" : $"first {i} shells")} can: " +
+                        (rows ? $"take out inner wall {i}{(i < layers.Count ? " and those inside it" : "")}. ({e.Message})" : $"set Shells to {i}. ({e.Message})"));
+                }
                 catch (Exception e) when (e is KernelException or FeatureException)
-                { throw new FeatureException($"Shell: there is room for {i} shell{(i == 1 ? "" : "s")} with this wall and gap, not {Shells} (shell {i + 1} would lie {from:0.###} to {from + wall:0.###} mm in: {e.Message})"); }
+                {
+                    throw new FeatureException(rows
+                        ? $"Shell: there is room for {i} shell{(i == 1 ? "" : "s")} with these walls and gaps, not {layers.Count + 1} (inner wall {i} would lie {from:0.###} to {from + thick:0.###} mm in: {e.Message})"
+                        : $"Shell: there is room for {i} shell{(i == 1 ? "" : "s")} with this wall and gap, not {Shells} (shell {i + 1} would lie {from:0.###} to {from + thick:0.###} mm in: {e.Message})");
+                }
                 var between = ctx.Kernel.Boolean(BooleanOp.Subtract, outer, new[] { inner });
                 // (The two skins lie on each other over the whole outside of the body, which is the hardest thing
                 // to ask of a boolean. What must come out is known exactly, so it is held to it.)
                 double want = ctx.Kernel.MassProperties(outer).Volume - ctx.Kernel.MassProperties(inner).Volume, got = ctx.Kernel.MassProperties(between).Volume;
                 if (!(Math.Abs(got - want) <= 1e-6 * Math.Abs(want) + 1e-9) || !ctx.Kernel.IsValid(between, out _))
-                    throw new FeatureException($"Shell: shell {i + 1} did not come out right ({got:0.###} mm³ where the wall between {from:0.###} and {from + wall:0.###} mm in is {want:0.###}). The kernel made a broken body here.");
+                    throw new FeatureException($"Shell: {(rows ? which : $"shell {i + 1}")} did not come out right ({got:0.###} mm³ where the wall between {from:0.###} and {from + thick:0.###} mm in is {want:0.###}). The kernel made a broken body here.");
                 shells.Add(between);
             }
             ctx.ReplaceBody(body, shells[0]);
-            foreach (var shell in shells.Skip(1)) ctx.AddBody(shell, body.ComponentId);
+            foreach (var shell in shells.Skip(1)) ctx.AddBody(shell, body.ComponentId).Placed = body.Placed;
         }
     }
 
@@ -902,9 +946,10 @@ public sealed class SplitBodyFeature : Feature
             var local = w.IsIdentity ? frame : frame.Transformed(w);
             var pieces = curves == null ? SplitByPlane(ctx.Kernel, body.Shape, local.Plane) : SplitByCurves(ctx.Kernel, body.Shape, local, curves);
             if (pieces.Count < 2) { ctx.Warning($"The splitting {(curves == null ? "plane" : "line")} does not cut {ctx.BodyName(body)}."); continue; }
-            // The first piece keeps the body's key (and so its name and appearance); the others are new bodies.
+            // The first piece keeps the body's key (and so its name and appearance); the others are new bodies, placed as
+            // it was (a face picked on one is noted in the frame of the body they were cut from).
             ctx.StoreResult(body, pieces[0]);
-            foreach (var lump in pieces.Skip(1)) ctx.AddBody(lump, body.ComponentId);
+            foreach (var lump in pieces.Skip(1)) ctx.AddBody(lump, body.ComponentId).Placed = body.Placed;
         }
     }
 

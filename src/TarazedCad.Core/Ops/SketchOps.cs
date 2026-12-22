@@ -128,6 +128,10 @@ public sealed class CreateSketchOp : Operator, IModalPickOperator
 
     /// <summary>"XY", "XZ", "YZ", a construction plane feature id, or empty to use the selection.</summary>
     [Prop("Plane")] public string Plane { get; set; } = "";
+
+    /// <summary>Which of its body's faces a sketch is put on (<see cref="TopoNote"/>), from the body as it now stands.</summary>
+    public static TopoNote? FaceNote(CadSession s, string bodyKey, int face) =>
+        s.State.Body(bodyKey) is { } body ? TopoNote.OfFace(body.Mesh(s.Kernel, s.Evaluator.Tessellation), face, body.Placed) : null;
     /// <summary>On a body face, project its edges into the new sketch (always when started from the app).</summary>
     [Prop("Project Edges")] public bool ProjectEdges { get; set; }
 
@@ -148,7 +152,7 @@ public sealed class CreateSketchOp : Operator, IModalPickOperator
             var sel = ctx.Selection.Items.LastOrDefault(i => i.Kind is SelKind.Face or SelKind.ConstructionPlane or SelKind.OriginPlane);
             plane = sel?.Kind switch
             {
-                SelKind.Face when sel.Topo != null => PlaneRef.OfFace(sel.Key, sel.Topo.Value),
+                SelKind.Face when sel.Topo != null => PlaneRef.OfFace(sel.Key, sel.Topo.Value, FaceNote(ctx.Session, sel.Key, sel.Index)),
                 SelKind.ConstructionPlane => PlaneRef.OfConstruction(sel.Key),
                 SelKind.OriginPlane => sel.Key switch { "XZ" => PlaneRef.XZ, "YZ" => PlaneRef.YZ, _ => PlaneRef.XY },
                 _ => null,
@@ -608,7 +612,7 @@ public static class SketchProjection
             // The link remembers which body edge the new curves came from, so re-evaluation can move them when the
             // body changes (and so the same edge is not projected twice).
             var ids = sk.Model.AddReferenceCurves(curves);
-            sk.Projections.Add(new ProjectionLink { Source = new BodyTopoRef(bodyKey, topo), CurveIds = ids });
+            sk.Projections.Add(new ProjectionLink { Source = new BodyTopoRef(bodyKey, topo), Note = TopoNote.OfEdge(mesh, edge, body.Placed), CurveIds = ids });
             added += ids.Count;
         }
         return added;

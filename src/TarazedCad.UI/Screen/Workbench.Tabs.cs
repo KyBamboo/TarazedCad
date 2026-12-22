@@ -82,6 +82,7 @@ public sealed partial class Workbench
             was.ViewState = keep;
         }
         Session = now.Session;
+        UseBackground(now.Session);
         var back = now.ViewState as TabBundle;
         _workspace = back?.Workspace ?? Workspace.Design;
         _addonKey = back?.AddonKey;

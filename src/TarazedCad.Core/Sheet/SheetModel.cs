@@ -32,6 +32,14 @@ public enum CornerReliefKind
     Square,
     /// <summary>The bends stop only the rule's tear width short of where the other begins; nothing more is cut (the tightest corner).</summary>
     Tear,
+    /// <summary>
+    /// The bends stop the relief's reach short of the corner point, as for Round; the cut is a tear-drop: straight
+    /// sides along the two bends' starting lines from the corner point to where the bends stop, closed by a round
+    /// end that touches both sides there (at a square corner the round's radius is the reach and its centre lies
+    /// the reach from each line). The author's ruling of 20 Dec 2026: "Round by default, Square and Tear-drop offered";
+    /// v189 built a plain tear for it, this is the tear-drop (v193). Saved as "TearDrop".
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "Tear-drop")] TearDrop,
 }
 
 /// <summary>How the walls of two flanges meet where their edges meet at a corner of the plate.</summary>
@@ -238,6 +246,24 @@ public static class SheetRules
 /// <param name="Outline">The plate as the feature first made it, in the frame's two directions. A face of the finished
 /// solid belongs to this plate when it lies inside this outline (later features may have cut it smaller).</param>
 public sealed record SheetPlate(int Id, Frame3d Frame, Region2d Outline, string FeatureId, string FeatureName);
+
+/// <summary>
+/// Where a straight edge picked for an Edge Flange or a Hem lies on its plate, noted when the edge is picked (v193).
+/// A picked edge carries only the point in space where its middle was; when the plate is moved or resized, the edge
+/// nearest that point may be another one, and the fold jumped to it. A plate that is moved or resized keeps its sides,
+/// so the flange finds its edge again on the same side of the same plate.
+/// </summary>
+/// <param name="Edge">The picked edge this note is for (one of the feature's edges, as picked).</param>
+/// <param name="Plate">The plate's number in the body's record.</param>
+/// <param name="PlateFeature">The id of the feature that made the plate.</param>
+/// <param name="PlatesOfFeature">How many plates that feature had made: a different count means its plates are not
+/// the ones the note was made on (an edge taken off or added there), and the note is not used.</param>
+/// <param name="Side">Which side of the plate's outline (its outer loop) the edge runs along, counted from 0.</param>
+/// <param name="Sides">How many sides the outline had: a different count means the outline was drawn again, and the
+/// note is not used.</param>
+/// <param name="Top">The edge is on the plate's top face (else on its bottom face).</param>
+/// <param name="Along">How far along that side the picked edge's middle was: 0 at the side's start, 1 at its end.</param>
+public sealed record SheetEdgeSide(BodyTopoRef Edge, int Plate, string PlateFeature, int PlatesOfFeature, int Side, int Sides, bool Top, double Along);
 
 /// <summary>
 /// A bend between two plates: a piece of a hollow cylinder.

@@ -14,6 +14,11 @@ namespace TarazedCad.Core.Features;
 public sealed class ProjectionLink
 {
     public BodyTopoRef Source { get; set; } = new("", default);
+    /// <summary>
+    /// Which of the body's edges it was, by its place among them (v193; see <see cref="TopoNote"/>): found by this
+    /// while the note fits the body, by <see cref="Source"/>'s point otherwise. Null in designs saved before.
+    /// </summary>
+    public TopoNote? Note { get; set; }
     public List<int> CurveIds { get; set; } = new();
 }
 
@@ -170,7 +175,7 @@ public sealed class SketchFeature : Feature
         {
             try
             {
-                var (body, mesh, idx) = ctx.ResolveTopo(link.Source.BodyKey, link.Source.Topo);
+                var (body, mesh, idx) = ctx.ResolveTopo(link.Source.BodyKey, link.Source.Topo, link.Note);
                 var world = ctx.ComponentToWorld(body.ComponentId);
                 var curves = ProjectEdge(mesh.Edges[idx], world, frame);
                 // Update in place only when the edge still projects to the same number and kinds of curves; otherwise
@@ -297,7 +302,8 @@ public sealed class ConstructionPlaneFeature : Feature
                     return true;
                 }
                 if (mesh != null && (uint)it.Index < (uint)mesh.Faces.Count && mesh.Faces[it.Index].Kind != SurfaceKind.Plane) return false;
-                Reference = PlaneRef.OfFace(it.Key, topo);
+                // Noted as a sketch's face is (v193), so the plane stays on it when the part is moved, resized or turned.
+                Reference = PlaneRef.OfFace(it.Key, topo, mesh != null ? TopoNote.OfFace(mesh, it.Index, state.Body(it.Key)!.Placed) : null);
                 return true;
             case SelKind.ConstructionPlane: Reference = PlaneRef.OfConstruction(it.Key); return true;
             case SelKind.OriginPlane: Reference = it.Key switch { "XZ" => PlaneRef.XZ, "YZ" => PlaneRef.YZ, _ => PlaneRef.XY }; return true;

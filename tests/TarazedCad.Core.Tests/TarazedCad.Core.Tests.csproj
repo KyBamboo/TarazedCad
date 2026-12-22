@@ -14,6 +14,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TarazedCad.Core\TarazedCad.Core.csproj" />
     <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+    <!-- A kernel that takes as long as asked, for the tests of a slow preview (public and private alike). -->
+    <Compile Include="..\Shared\SlowKernel.cs" Link="Shared\SlowKernel.cs" />
     <!-- Where the source carries one kernel only, the tests that would compare with a second are told it is not there. -->
     <Compile Include="..\Shared\NoSecondKernel.cs" Link="Shared\NoSecondKernel.cs" />
   </ItemGroup>

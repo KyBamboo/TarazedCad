@@ -12,7 +12,7 @@ namespace TarazedCad.Core.Ops;
 public enum SheetReliefChoice { Unchanged, Rectangular, Tear }
 
 /// <summary>The corner relief asked for in the rule command: one of the three kinds, or leave the rule's as it is.</summary>
-public enum SheetCornerReliefChoice { Unchanged, Round, Square, Tear }
+public enum SheetCornerReliefChoice { Unchanged, Round, Square, Tear, [System.ComponentModel.DataAnnotations.Display(Name = "Tear-drop")] TearDrop }
 
 /// <summary>
 /// Makes a sheet metal rule or changes one: the thickness, inside bend radius and K-factor that every sheet feature
@@ -30,7 +30,7 @@ public sealed class SheetRuleOp : Operator
     [Prop("Relief Width", Description = "Empty: leave as it is.")] public string ReliefWidth { get; set; } = "";
     [Prop("Relief Depth", Description = "From the edge into the plate. Empty: leave as it is.")] public string ReliefDepth { get; set; } = "";
     [Prop("Tear Width", Description = "Empty: leave as it is.")] public string TearWidth { get; set; } = "";
-    [Prop("Corner Relief", Description = "Where two bends meet at a closed corner: a round or square cut into the plate, or a tear (the bends stop the tear width short of each other). Unchanged: leave as it is (a new rule gets Round).")] public SheetCornerReliefChoice CornerRelief { get; set; } = SheetCornerReliefChoice.Unchanged;
+    [Prop("Corner Relief", Description = "Where two bends meet at a closed corner: a round, square or tear-drop cut into the plate, or a tear (the bends stop the tear width short of each other). Unchanged: leave as it is (a new rule gets Round).")] public SheetCornerReliefChoice CornerRelief { get; set; } = SheetCornerReliefChoice.Unchanged;
     [Prop("Corner Relief Size", Description = "How far a round or square corner relief reaches from the corner point. Empty: leave as it is.")] public string CornerReliefSize { get; set; } = "";
     [Prop("Rename To", Description = "A new name for the rule (the features that use it follow). Empty: keep the name.")] public string RenameTo { get; set; } = "";
 
@@ -72,7 +72,7 @@ public sealed class SheetRuleOp : Operator
         if (TearWidth.Trim().Length > 0) rule.TearWidth = TearWidth.Trim();
         if (Relief == SheetReliefChoice.Rectangular) rule.BendRelief = BendReliefKind.Rectangular;
         if (Relief == SheetReliefChoice.Tear) rule.BendRelief = BendReliefKind.Tear;
-        if (CornerRelief != SheetCornerReliefChoice.Unchanged) rule.CornerRelief = CornerRelief switch { SheetCornerReliefChoice.Square => CornerReliefKind.Square, SheetCornerReliefChoice.Tear => CornerReliefKind.Tear, _ => CornerReliefKind.Round };
+        if (CornerRelief != SheetCornerReliefChoice.Unchanged) rule.CornerRelief = CornerRelief switch { SheetCornerReliefChoice.Square => CornerReliefKind.Square, SheetCornerReliefChoice.Tear => CornerReliefKind.Tear, SheetCornerReliefChoice.TearDrop => CornerReliefKind.TearDrop, _ => CornerReliefKind.Round };
         if (CornerReliefSize.Trim().Length > 0) rule.CornerReliefSize = CornerReliefSize.Trim();
         string newName = RenameTo.Trim();
         if (newName.Length > 0 && !string.Equals(newName, rule.Name, StringComparison.Ordinal)) rule.Name = newName;

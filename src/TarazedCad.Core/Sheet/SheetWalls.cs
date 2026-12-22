@@ -29,6 +29,9 @@ internal sealed class WallAsk
     public double Gap;
     /// <summary>What the thing is called in messages: "flange" or "hem".</summary>
     public string Noun = "flange";
+    /// <summary>Where the picked edges lie on their plates, as noted when they were picked (none for designs saved
+    /// before v193): an edge with a note is found on its plate's side, the others by where they were.</summary>
+    public IReadOnlyList<SheetEdgeSide>? Sides;
     /// <summary>How two of these walls meet at a corner. Open (the corner from before) unless an Edge Flange says otherwise.</summary>
     public SheetCornerType Corner = SheetCornerType.Open;
     /// <summary>Butt: swap which wall of each corner runs through (by default the wall on the longer edge does).</summary>
@@ -120,7 +123,7 @@ internal static class SheetWalls
             var places = new List<Place>();
             foreach (var e in group)
             {
-                var place = Resolve(ctx, body, mesh, rec, e.Topo, tol, ask.Flip, ask.Noun);
+                var place = Resolve(ctx, body, mesh, rec, e.Topo, ask.Sides?.FirstOrDefault(x => x.Edge == e), tol, ask.Flip, ask.Noun);
                 place.Index = places.Count;
                 places.Add(place);
             }
@@ -465,6 +468,28 @@ internal static class SheetWalls
                     while (sweep <= -Math.PI) sweep += 2 * Math.PI;
                     loop = new Loop2d(new LineSeg2d(ce.C, ce.C + eP * rho), new ArcSeg2d(ce.C, rho, a0, sweep), new LineSeg2d(ce.C + eQ * rho, ce.C));
                 }
+                else if (reliefKind == CornerReliefKind.TearDrop)
+                {
+                    // A tear-drop: from the corner point along each bend's starting line to where that bend stops
+                    // (rho), then round the far side of the circle that touches both lines there. With the angle
+                    // theta between the two lines, the circle's centre lies rho / cos(theta / 2) from the corner point
+                    // on the line halfway between them, its radius rho × tan(theta / 2); the round end runs the long
+                    // way round, pi + theta, away from the corner point. It stays on the plate's side of both lines,
+                    // so it never cuts a bend.
+                    double theta = Math.Acos(Math.Clamp(eP.X * eQ.X + eP.Y * eQ.Y, -1, 1));
+                    var mid = (eP + eQ).Normalized();
+                    var centre = ce.C + mid * (rho / Math.Cos(theta / 2));
+                    double radius = rho * Math.Tan(theta / 2);
+                    Vec2d tP = ce.C + eP * rho, tQ = ce.C + eQ * rho;
+                    // From the touching point on the line eP, round the far side to the one on eQ: the direction of
+                    // the sweep is the one whose middle points away from the corner point.
+                    double aP = Math.Atan2(tP.Y - centre.Y, tP.X - centre.X), aQ = Math.Atan2(tQ.Y - centre.Y, tQ.X - centre.X);
+                    double minor = aQ - aP;
+                    while (minor > Math.PI) minor -= 2 * Math.PI;
+                    while (minor <= -Math.PI) minor += 2 * Math.PI;
+                    double major = minor > 0 ? minor - 2 * Math.PI : minor + 2 * Math.PI;
+                    loop = new Loop2d(new LineSeg2d(ce.C, tP), new ArcSeg2d(centre, radius, aP, major), new LineSeg2d(tQ, ce.C));
+                }
                 else
                 {
                     Vec2d a = ce.C, b = ce.C + eP * rho, d = ce.C + (eP + eQ) * rho, e = ce.C + eQ * rho;
@@ -512,10 +537,13 @@ internal static class SheetWalls
         return k.Box(new Frame3d(point - u * (size / 2) - v * (size / 2), u, v), size, size, size);
     }
 
-    /// <summary>Finds the plate a picked edge belongs to and lays out the directions of its flange.</summary>
-    private static Place Resolve(EvalContext ctx, EvalBody body, ShapeMesh mesh, SheetRecord rec, TopoRef topo, double tol, bool flip, string noun)
+    /// <summary>
+    /// Finds the plate a picked edge belongs to and lays out the directions of its flange. An edge noted on its plate's
+    /// side when it was picked (<paramref name="note"/>) is found there; any other by where it was.
+    /// </summary>
+    private static Place Resolve(EvalContext ctx, EvalBody body, ShapeMesh mesh, SheetRecord rec, TopoRef topo, SheetEdgeSide? note, double tol, bool flip, string noun)
     {
-        var (_, _, index) = ctx.ResolveTopo(body.Key, topo);
+        int index = note != null && OnSide(mesh, rec, note, tol, noun) is int found ? found : ctx.ResolveTopo(body.Key, topo).Index;
         var edge = mesh.Edges[index];
         if (edge.Kind != CurveKind.Line || edge.Points.Count < 2) throw new FeatureException(noun == "hem" ? "A hem needs a straight edge." : "An edge flange needs a straight edge. (Flanges on curved edges are not done yet.)");
         Vec3d e0 = edge.Points[0], e1 = edge.Points[^1];
@@ -553,5 +581,103 @@ internal static class SheetWalls
             }
         }
         throw new FeatureException("Pick an edge where a plate's big face meets its side (not an edge across the thickness, and not an edge of something joined on).");
+    }
+
+    /// <summary>
+    /// The edge of the body along the side of a plate where a picked edge was noted (<see cref="SheetEdgeSide"/>), at
+    /// the same place along it. Null when the note no longer fits the plates (the plate is gone, or the features
+    /// before were changed so that its feature's plates or the plate's sides are not the ones it was noted on): the
+    /// edge is then found as before, by where it was. Refused when the note fits but no edge is there any more.
+    /// </summary>
+    private static int? OnSide(ShapeMesh mesh, SheetRecord rec, SheetEdgeSide side, double tol, string noun)
+    {
+        var plate = rec.Plates.FirstOrDefault(p => p.Id == side.Plate);
+        if (plate == null || plate.FeatureId != side.PlateFeature || rec.Plates.Count(p => p.FeatureId == side.PlateFeature) != side.PlatesOfFeature) return null;
+        var sides = plate.Outline.Outer.Segments;
+        if (sides.Count != side.Sides || sides[side.Side] is not LineSeg2d line) return null;
+        // The side's line on the face the edge was on, and the point along it where the edge's middle was.
+        var f = plate.Frame;
+        var lift = f.ZDir * (side.Top ? 0 : -rec.Thickness);
+        Vec3d a = f.PointAt(line.A) + lift, b = f.PointAt(line.B) + lift;
+        double len = Vec3d.Distance(a, b);
+        if (len <= tol) return null;
+        var u = (b - a) / len;
+        double at = side.Along * len;
+        double Off(Vec3d x) { var d = x - a; return (d - u * Vec3d.Dot(d, u)).Length; }
+        for (int i = 0; i < mesh.Edges.Count; i++)
+        {
+            var ed = mesh.Edges[i];
+            if (ed.Kind != CurveKind.Line || ed.Points.Count < 2) continue;
+            Vec3d e0 = ed.Points[0], e1 = ed.Points[^1];
+            if (Off(e0) > tol || Off(e1) > tol) continue;
+            double s0 = Vec3d.Dot(e0 - a, u), s1 = Vec3d.Dot(e1 - a, u);
+            if (at >= Math.Min(s0, s1) - tol && at <= Math.Max(s0, s1) + tol) return i;
+        }
+        throw new FeatureException($"The edge this {noun} was put on is no longer there: the side of {plate.FeatureName}'s plate it was picked on has no edge at that place now. Re-select it.");
+    }
+
+    /// <summary>
+    /// Where a picked edge lies on a plate of its body (<see cref="SheetEdgeSide"/>), from the point and direction it
+    /// was picked by, on the state it was picked on: the plate whose top or bottom face holds it, along a straight side
+    /// of the plate's outline. Null when it is not along a side of a plate (an edge of a hole or a cut, or one the
+    /// plate's side was moved off by an earlier wall): such an edge is found by where it was, as before.
+    /// </summary>
+    public static SheetEdgeSide? SideOf(EvalState state, BodyTopoRef edge)
+    {
+        if (edge.Topo.Kind != TopoKind.Edge || edge.Topo.HintDir.IsZero() || !state.Sheets.TryGetValue(edge.BodyKey, out var rec)) return null;
+        Vec3d m = edge.Topo.Hint, d = edge.Topo.HintDir.Normalized();
+        foreach (var plate in rec.Plates)
+        {
+            var f = plate.Frame;
+            var box = plate.Outline.Bounds();
+            double tol = 1e-6 * Math.Max(1, (box.Max - box.Min).Length + (m - f.Origin).Length);
+            var local = f.ToLocal3(m);
+            bool top = Math.Abs(local.Z) <= tol;
+            if (!top && Math.Abs(local.Z + rec.Thickness) > tol) continue;
+            if (Math.Abs(Vec3d.Dot(d, f.ZDir)) > 1e-6) continue;
+            var q = new Vec2d(local.X, local.Y);
+            var dl = new Vec2d(Vec3d.Dot(d, f.XDir), Vec3d.Dot(d, f.YDir));
+            var sides = plate.Outline.Outer.Segments;
+            for (int i = 0; i < sides.Count; i++)
+            {
+                if (sides[i] is not LineSeg2d line) continue;
+                var ab = line.B - line.A;
+                double len = ab.Length;
+                if (len <= tol) continue;
+                var u = ab / len;
+                if (Math.Abs(Vec2d.Cross(u, dl)) > 1e-6 || Math.Abs(Vec2d.Cross(u, q - line.A)) > tol) continue;
+                double s = Vec2d.Dot(q - line.A, u);
+                if (s < -tol || s > len + tol) continue;
+                return new SheetEdgeSide(edge, plate.Id, plate.FeatureId, rec.Plates.Count(p => p.FeatureId == plate.FeatureId), i, sides.Count, top, s / len);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Keeps a flange's or hem's notes of where its edges lie (<see cref="SheetEdgeSide"/>) up to date with its edges,
+    /// for <see cref="Feature.OnInputs"/>: a note is made for each edge just picked (every edge of a new feature; the
+    /// edges added since the last look at an existing one), from the state the feature starts from, and notes of edges
+    /// no longer picked are let go. Nothing is noted for edges picked before (a design saved before v193, or one
+    /// opened again): their point may lie where the plate no longer is, so they keep being found as before. Returns
+    /// true when the notes changed.
+    /// </summary>
+    public static bool NoteSides(EvalState before, InputsEvent what, IReadOnlyList<BodyTopoRef> edges, ref List<SheetEdgeSide>? notes, ref List<BodyTopoRef>? seen)
+    {
+        var earlier = seen;
+        var picked = what switch
+        {
+            InputsEvent.Made => edges.ToList(),
+            InputsEvent.Changed when earlier != null => edges.Where(e => !earlier.Contains(e)).ToList(),
+            _ => new List<BodyTopoRef>(),
+        };
+        seen = edges.ToList();
+        var kept = notes?.Where(n => edges.Contains(n.Edge)).ToList() ?? new List<SheetEdgeSide>();
+        foreach (var e in picked)
+            if (!kept.Any(n => n.Edge == e) && SideOf(before, e) is { } note) kept.Add(note);
+        var next = kept.Count > 0 ? kept : null;
+        bool changed = !(next == null ? notes == null || notes.Count == 0 : notes != null && notes.SequenceEqual(next));
+        notes = next;
+        return changed;
     }
 }

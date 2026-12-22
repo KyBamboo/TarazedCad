@@ -327,6 +327,49 @@ public readonly record struct TopoRef(TopoKind Kind, int Index, Vec3d Hint, Vec3
 /// <summary>Re-resolves <see cref="TopoRef"/>s against a (possibly re-numbered) tessellation.</summary>
 public static class TopoResolver
 {
+    /// <summary>
+    /// Whether the stored index still names the face or edge picked: its centroid (and normal) or midpoint is still
+    /// where the pick was, to within <paramref name="tol"/> of the model's size.
+    /// </summary>
+    public static bool Holds(ShapeMesh mesh, TopoRef r, double tol = 1e-3)
+    {
+        var scale = Math.Max(1.0, mesh.Bounds().Diagonal);
+        if (r.Kind == TopoKind.Face)
+            return r.Index >= 0 && r.Index < mesh.Faces.Count && Vec3d.Distance(mesh.FaceCentroid(r.Index), r.Hint) <= tol * scale
+                && (r.HintDir.IsZero() || Vec3d.Dot(mesh.FaceNormal(r.Index), r.HintDir) > 0.999);
+        if (r.Kind == TopoKind.Edge)
+            return r.Index >= 0 && r.Index < mesh.Edges.Count && Vec3d.Distance(mesh.Edges[r.Index].Midpoint(), r.Hint) <= tol * scale;
+        return false;
+    }
+
+    /// <summary>
+    /// The face or edge still where the pick was (its centroid or midpoint within <paramref name="tol"/> of the model's
+    /// size of the stored point, a face facing the same way, an edge along the same line), whatever its index now; -1
+    /// when none is. Seams are skipped.
+    /// </summary>
+    public static int At(ShapeMesh mesh, TopoRef r, double tol = 1e-3)
+    {
+        if (Holds(mesh, r, tol)) return r.Index;
+        var near = tol * Math.Max(1.0, mesh.Bounds().Diagonal);
+        int best = -1; double bd = double.MaxValue;
+        if (r.Kind == TopoKind.Face)
+            for (int f = 0; f < mesh.Faces.Count; f++)
+            {
+                double d = Vec3d.Distance(mesh.FaceCentroid(f), r.Hint);
+                if (d <= near && d < bd && (r.HintDir.IsZero() || Vec3d.Dot(mesh.FaceNormal(f), r.HintDir) > 0.999)) { bd = d; best = f; }
+            }
+        else if (r.Kind == TopoKind.Edge)
+            for (int e = 0; e < mesh.Edges.Count; e++)
+            {
+                var ed = mesh.Edges[e];
+                if (ed.IsSeam) continue;
+                double d = Vec3d.Distance(ed.Midpoint(), r.Hint);
+                var dir = ed.Kind == CurveKind.Line ? ed.Direction : ed.Points.Count > 1 ? (ed.Points[^1] - ed.Points[0]).Normalized() : ed.Direction;
+                if (d <= near && d < bd && (r.HintDir.IsZero() || dir.IsZero() || Math.Abs(Vec3d.Dot(dir, r.HintDir)) > 0.999)) { bd = d; best = e; }
+            }
+        return best;
+    }
+
     /// <summary>Returns the index of the best match, or -1 if nothing is within tolerance.</summary>
     public static int Resolve(ShapeMesh mesh, TopoRef r, double tol = 1e-3)
     {
@@ -342,11 +385,7 @@ public static class TopoResolver
         }
         if (r.Kind == TopoKind.Face)
         {
-            if (r.Index >= 0 && r.Index < mesh.Faces.Count)
-            {
-                var c = mesh.FaceCentroid(r.Index);
-                if (Vec3d.Distance(c, r.Hint) <= tol * scale && (r.HintDir.IsZero() || Vec3d.Dot(mesh.FaceNormal(r.Index), r.HintDir) > 0.999)) return r.Index;
-            }
+            if (Holds(mesh, r, tol)) return r.Index;
             // Otherwise search all faces, skipping any whose normal is more than 60° from the remembered one;
             // a best score of 0.25 or more (a quarter of the model size away) counts as lost.
             int best = -1; double bs = double.MaxValue;
@@ -361,7 +400,7 @@ public static class TopoResolver
         }
         if (r.Kind == TopoKind.Edge)
         {
-            if (r.Index >= 0 && r.Index < mesh.Edges.Count && Vec3d.Distance(mesh.Edges[r.Index].Midpoint(), r.Hint) <= tol * scale) return r.Index;
+            if (Holds(mesh, r, tol)) return r.Index;
             int best = -1; double bs = double.MaxValue;
             for (int e = 0; e < mesh.Edges.Count; e++)
             {

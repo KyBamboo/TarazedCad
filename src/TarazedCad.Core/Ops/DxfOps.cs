@@ -119,7 +119,7 @@ public sealed class ImportDxfOp : Operator
                     var sel = ctx.Selection.Items.LastOrDefault(i => i.Kind is SelKind.Face or SelKind.ConstructionPlane or SelKind.OriginPlane);
                     return sel?.Kind switch
                     {
-                        SelKind.Face when sel.Topo != null => PlaneRef.OfFace(sel.Key, sel.Topo.Value),
+                        SelKind.Face when sel.Topo != null => PlaneRef.OfFace(sel.Key, sel.Topo.Value, CreateSketchOp.FaceNote(ctx.Session, sel.Key, sel.Index)),
                         SelKind.ConstructionPlane => PlaneRef.OfConstruction(sel.Key),
                         SelKind.OriginPlane => sel.Key switch { "XZ" => PlaneRef.XZ, "YZ" => PlaneRef.YZ, _ => PlaneRef.XY },
                         _ => PlaneRef.XY,

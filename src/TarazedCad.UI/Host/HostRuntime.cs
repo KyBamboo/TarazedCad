@@ -97,6 +97,10 @@ internal sealed class HostRuntime : IPlatformServices, IDisposable
         try { _docs.Library = new Core.Session.Library(string.IsNullOrEmpty(_wb.Prefs.LibraryRoot) ? Core.Session.Library.DefaultRoot() : _wb.Prefs.LibraryRoot); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { _docs.Library = new Core.Session.Library(Core.Session.Library.DefaultRoot()); }
         _wb.UseDocuments(_docs);
+        // Feature dialogs work their previews out apart from the window, so a slow one does not freeze it; a finished
+        // one wakes the window at once. (Not in a screenshot run: what it shoots is the design as the script left it.)
+        _wb.Wake = () => _window.PostEmptyEvent();
+        _wb.BackgroundPreviews = !_screenshotMode || options.BackgroundPreviews;
         _wb.DisplayInfo = () => $"OpenGL {GL.VersionString} on {GL.Renderer} ({GL.Vendor})\n{_window.BackendName} window · display scale {Window.ContentScale * 100:F0}% · UI scale {CurrentScale() * 100:F0}%" +
                                 (options.LogPath != null ? $"\nLog: {options.LogPath}" : "");
         ApplyOptions();

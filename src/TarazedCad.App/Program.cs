@@ -43,6 +43,7 @@ public static class Program
         /// <summary>UI scale of the window (0 = the monitor's).</summary>
         public float Scale = 0;
         public bool Demo;
+        public bool BackgroundPreviews;
         public string Theme = "";
         public string? Workspace;
         public List<string> Exec = new();
@@ -223,7 +224,7 @@ public static class Program
         return UI.AppHost.Run(session, new UI.AppHostOptions
         {
             ScreenshotPath = o.Screenshot, ScreenshotFrames = o.Frames, Scale = o.Scale, Theme = o.Theme, Workspace = o.Workspace,
-            KernelDescription = kernelInfo, StartupCommands = o.Exec, LogPath = WindowsConsole.LogPath,
+            KernelDescription = kernelInfo, StartupCommands = o.Exec, LogPath = WindowsConsole.LogPath, BackgroundPreviews = o.BackgroundPreviews,
             // A design opened in another tab is a session of its own on the same kernel, logged as the first is.
             NewSession = () => { var s = new CadSession(kernel); _ = new Core.Session.ActivityLog(s, Console.Out); return s; },
             // The Welcome dialog, when the window opens with nothing asked of it (and its checkbox has not turned it off).
@@ -394,6 +395,7 @@ public static class Program
                 case "--return": o.Return = true; break;
                 case "--scale": o.Scale = (float)Number(); break;
                 case "--demo": o.Demo = true; break;
+                case "--background-previews": o.BackgroundPreviews = true; break;
                 case "--theme": o.Theme = Next(); break;
                 case "--workspace": o.Workspace = Next(); break;
                 case "--exec": o.Exec.Add(Next()); break;
@@ -430,6 +432,8 @@ public static class Program
   --strict                    exit with code 3 if any timeline feature failed (CI)
   --features-off <ids|all>    switch feature sets off for this run only (sheet_metal,drawings,... or all)
   --screenshot <file.png>     open the UI, render a few frames, save a screenshot and exit (--frames N --scale S)
+  --background-previews       in a screenshot run too, work dialog previews out apart from the window (as an
+                              interactive window does), to shoot one while it is still being worked out
   --theme light|dark  --workspace design|render|drawing
   --exec ""ops.sketch.edit(sketch='Sketch1')""   run a console line once the UI is up, or after the script/file
                               in batch runs (repeatable)");

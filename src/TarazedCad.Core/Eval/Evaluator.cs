@@ -42,6 +42,10 @@ public sealed class Evaluator
     private readonly Dictionary<string, (EvalState State, FeatureStatus Status, long Stamp, object? Settled)> _cache = new();
     // Monotonic counter: a larger stamp means more recently stored or hit.
     private long _stamp;
+    // The cache and the stamp are shared by the window's evaluation and the one a dialog's preview runs apart from the
+    // window (BackgroundRecompute): every look into them, and every change, is made under this lock. The features
+    // themselves are worked out outside it, so the two evaluations do not wait on each other's kernel work.
+    private readonly object _gate = new();
 
     public Evaluator(IGeometryKernel kernel) { Kernel = kernel; }
 
@@ -49,11 +53,30 @@ public sealed class Evaluator
     public TessellationOptions Tessellation { get; set; } = TessellationOptions.Default;
     /// <summary>Maximum cached states (LRU).</summary>
     public int CacheCapacity { get; set; } = 400;
-    public int CacheSize => _cache.Count;
-    public void ClearCache() => _cache.Clear();
+    public int CacheSize { get { lock (_gate) return _cache.Count; } }
+    public void ClearCache() { lock (_gate) _cache.Clear(); }
 
     /// <summary>Evaluates the document's active features (up to the marker, or <paramref name="stopBefore"/>).</summary>
     public EvalResult Evaluate(Document doc, int? stopBefore = null, CancellationToken ct = default)
+    {
+        EvalResult? result = null;
+        foreach (var _ in Steps(doc, r => result = r, stopBefore, ct)) { }
+        return result!;
+    }
+
+    /// <summary>
+    /// <see cref="Evaluate"/> a feature at a time: the evaluation goes on as the steps are asked for, and stops after
+    /// every feature it works out (not after those found in the cache). At the end <paramref name="done"/> is given
+    /// the result. For a program without threads (the page), which works a preview out between its frames, a few
+    /// features a frame (BackgroundRecompute); a cancelled token stops it at the next feature, as it does Evaluate.
+    /// </summary>
+    /// <remarks>
+    /// A feature that ends while <paramref name="ct"/> is cancelled is not cached, whether it failed or not: it may
+    /// have failed because it was stopped (the Tarazed kernel stops at the same token, KernelWork.Token, and a
+    /// stop deep inside it can come out as a modelling failure), and a failure kept in the cache would be shown when
+    /// the design is next worked out. The evaluation stops there with OperationCanceledException.
+    /// </remarks>
+    public IEnumerable<bool> Steps(Document doc, Action<EvalResult> done, int? stopBefore = null, CancellationToken ct = default)
     {
         var total = Stopwatch.StartNew();
         // Parameters first: expressions never depend on geometry, so every feature sees final values.
@@ -90,10 +113,16 @@ public sealed class Evaluator
             // timeline up to here is unchanged, so the cached state can be used as is.
             var key = Serialization.Json.HashText(chain + "|" + FeatureKey(f));
             f.EvalKey = key;
-            if (_cache.TryGetValue(key, out var hit))
+            bool found;
+            (EvalState State, FeatureStatus Status, long Stamp, object? Settled) hit;
+            lock (_gate)
+            {
+                found = _cache.TryGetValue(key, out hit);
+                if (found) _cache[key] = (hit.State, hit.Status, ++_stamp, hit.Settled);
+            }
+            if (found)
             {
                 state = hit.State;
-                _cache[key] = (hit.State, hit.Status, ++_stamp, hit.Settled);
                 f.Health = hit.Status.Health; f.HealthMessage = hit.Status.Message;
                 if (f is Features.IBuildState kept) kept.BuildState = hit.Settled;
                 statuses.Add(hit.Status with { FromCache = true });
@@ -115,6 +144,9 @@ public sealed class Evaluator
                 var ctx = new EvalContext(Kernel, doc, next, f, parameters, Tessellation);
                 if (f is Features.IBuildState fresh) fresh.BuildState = null; // (a failed build settles nothing)
                 Kernel.TakeNotes(); // notes of earlier calls are not this feature's
+                // The kernel looks at the same token in its long work (a preview superseded by a newer change).
+                var kernelToken = KernelWork.Token;
+                KernelWork.Token = ct;
                 try
                 {
                     var missing = f.MissingInput();
@@ -142,6 +174,9 @@ public sealed class Evaluator
                         : $"Internal error ({e.GetType().Name}): {e.Message}";
                     status = new FeatureStatus(f.Id, FeatureHealth.Error, msg, sw.Elapsed.TotalMilliseconds, false);
                 }
+                finally { KernelWork.Token = kernelToken; }
+                // Stopped while it was worked out: not cached, whatever it came to (see Steps).
+                ct.ThrowIfCancellationRequested();
                 recomputed++;
             }
             f.Health = status.Health; f.HealthMessage = status.Message; f.LastEvalMs = status.Milliseconds;
@@ -149,11 +184,16 @@ public sealed class Evaluator
             // Failed and suppressed features are cached too (with the unchanged state), so they are not retried until
             // something upstream or in the feature itself changes.
             if (status.Health == FeatureHealth.Error && f is Features.IBuildState failed) failed.BuildState = null;
-            _cache[key] = (state, status, ++_stamp, (f as Features.IBuildState)?.BuildState);
+            lock (_gate) _cache[key] = (state, status, ++_stamp, (f as Features.IBuildState)?.BuildState);
             chain = key;
+            // (Not after the last feature that runs: the evaluation then goes on to its end at once. A preview worked
+            // out between frames on the page would otherwise need one more slice, a frame later, to finish what was
+            // in fact done, and say "Working it out…" meanwhile; the slow feature is most often the last one, the
+            // feature of the open dialog.)
+            if (!f.Suppressed && i < active - 1) yield return true;
         }
-        Trim();
-        return new EvalResult { State = state, Parameters = parameters, Statuses = statuses, Before = before, TotalMilliseconds = total.Elapsed.TotalMilliseconds, Recomputed = recomputed };
+        lock (_gate) Trim();
+        done(new EvalResult { State = state, Parameters = parameters, Statuses = statuses, Before = before, TotalMilliseconds = total.Elapsed.TotalMilliseconds, Recomputed = recomputed });
     }
 
     /// <summary>Content key of a feature: its JSON plus the evaluated values of its expressions.</summary>

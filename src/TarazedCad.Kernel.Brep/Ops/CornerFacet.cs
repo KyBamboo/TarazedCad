@@ -468,9 +468,13 @@ internal static class CornerFacet
     /// the b side (x = 1): on the face a and b share, from A to B, straight in that face's own measure; and on the
     /// third edge f's chamfer, from Qa to Qb, straight in the chamfer's own measure (along f, and across from the
     /// one side line to the other). The patch is the surface of straight lines between the two, from each point of
-    /// the one to the matching point of the other (the author's rule for the patch, v158: carried straight across).
-    /// Past x = 0 and x = 1 each goes on straight, by its slope there. Null where the shared face is a ball, which
-    /// has no measure of its own to be straight in.
+    /// the one to the point a like part of the way along the other, each part taken in its own face's measure, as
+    /// Rolling.Bridge carries its cut across (the author's rule for the patch, v158). (OpenCascade joins them by a
+    /// like part of their lengths: where the sides go evenly in their measures, as at 100.4, 101.4 and 166.4 of the
+    /// list, the same patch; at 70.4, on a ball, up to 0.016 mm apart inside it, the sides the same.)
+    /// Past x = 0 and x = 1 each goes on straight, by its slope there. On a ball, "its own measure" is the ball's
+    /// longitude and latitude round the axis it was built with, changing in step (the author's ruling, 21 Dec 2026:
+    /// the rule of cylinders, cones and rings; a great circle, ruled the day before, was not what was asked).
     /// </summary>
     internal static (Func<double, Vec3d> OnShared, Func<double, Vec3d> OnThird)? PatchSides(BrepShape body, Vertex corner, Edge f, Edge a, Edge b, double size)
     {
@@ -480,7 +484,7 @@ internal static class CornerFacet
         var shared = ua.FirstOrDefault(x => ub.Any(y => ReferenceEquals(x.F, y.F)));
         var fa = uf.FirstOrDefault(x => ua.Any(y => ReferenceEquals(x.F, y.F)));
         var fb = uf.FirstOrDefault(x => ub.Any(y => ReferenceEquals(x.F, y.F)));
-        if (shared.F == null || fa.F == null || fb.F == null || shared.F.Surface is SphereSurface) return null;
+        if (shared.F == null || fa.F == null || fb.F == null) return null;
         if (WideCrossing(fa.F, f, fa.C, a, ua.First(x => ReferenceEquals(x.F, fa.F)).C, corner, size, scale) is not { } qa) return null;
         if (WideCrossing(fb.F, f, fb.C, b, ub.First(x => ReferenceEquals(x.F, fb.F)).C, corner, size, scale) is not { } qb) return null;
         if (Side(shared.F.Surface, a, shared.C, qa.T2, null, corner, size, scale) is not { } pA) return null;

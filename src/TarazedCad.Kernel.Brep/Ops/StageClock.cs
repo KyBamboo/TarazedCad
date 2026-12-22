@@ -16,11 +16,16 @@ internal static class StageClock
     [ThreadStatic] private static bool _deep;
 
     /// <summary>A mark inside a step that the stages are made of: kept only when recording deep.</summary>
-    internal static void Inner(string stage) { if (_deep) Mark(stage); }
+    internal static void Inner(string stage) { KernelWork.Check(); if (_deep) Mark(stage); }
 
     /// <summary>The time since the last mark goes to this stage.</summary>
+    /// <remarks>
+    /// The marks stand between the steps of the long ways, so they are where such work stops when it is no longer
+    /// wanted (a preview superseded by a newer change: KernelWork). Only work given a token stops; the window's never.
+    /// </remarks>
     internal static void Mark(string stage)
     {
+        KernelWork.Check();
         if (_log == null || _watch == null) return;
         _log.Add((stage, _watch.Elapsed.TotalMilliseconds));
         _watch.Restart();

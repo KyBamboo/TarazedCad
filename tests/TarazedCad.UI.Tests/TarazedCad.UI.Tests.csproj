@@ -6,5 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TarazedCad.UI\TarazedCad.UI.csproj" />
     <ProjectReference Include="..\TarazedCad.Testing\TarazedCad.Testing.csproj" />
+    <!-- A kernel that takes as long as asked, for the tests of a slow preview (public and private alike). -->
+    <Compile Include="..\Shared\SlowKernel.cs" Link="Shared\SlowKernel.cs" />
   </ItemGroup>
 </Project>

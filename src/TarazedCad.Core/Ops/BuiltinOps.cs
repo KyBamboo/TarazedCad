@@ -279,6 +279,14 @@ public sealed class SetFeaturePropertyOp : Operator
         // Property by script identifier or C# name; the value text is converted like any console argument.
         // Feature.OnInputs before and after, as a dialog does on opening and on a change: a Combine that follows a
         // pattern sees its tool list changed by hand.
+        // The feature of the open dialog: changed as the dialog changes it (its preview, worked out apart from the
+        // window where the window asks for that, and its OnInputs).
+        if (ctx.Session.ActiveEdit is { IsOpen: true } edit && ReferenceEquals(edit.Feature, f))
+        {
+            RnaStruct.For(f.GetType()).Get(Property).Set(f, Value);
+            edit.Preview();
+            return OpStatus.Finished;
+        }
         EvalState? before = null;
         ctx.Session.Result?.Before.TryGetValue(f.Id, out before);
         if (before != null) f.OnInputs(ctx.Doc, before, InputsEvent.Opened);

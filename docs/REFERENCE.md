@@ -239,7 +239,41 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   turns this off.
 * **Sketch**: Create Sketch → click a plane or planar face (faces highlight under the cursor); on a face, its edges come
   in as projected reference geometry (linked to the body), so its edges and corners can be snapped and constrained to;
-  **P** Project brings other body edges or faces in (pick them, Enter or Esc when done); **L** line, **R** rectangle, **C** circle,
+  **P** Project brings other body edges or faces in (pick them, Enter or Esc when done). The face a sketch is on, and each
+  projected edge, keep to the same face or edge when the body is moved or resized (v193): besides the point where it
+  was picked, each notes which face or edge of the body it is, by its place among the body's faces (a flat face: its
+  normal and the level of its plane among the flat faces facing that way, counted from the outermost; an edge: the
+  places of the faces either side of it, or the kind and axis of a curved one, and its place among the edges that
+  share them). While the body has as many such faces and edges as when the sketch was made, the note decides; once
+  faces came or went (an upstream change added a step or a pocket), the pick is found by where it was, as before,
+  and refused in words if nothing is near ("A selected face of Body1 can no longer be found. Re-select it."). A pick
+  still where it was is taken as it is, whatever its number now. The note also keeps the body's box: where the pick
+  would be now is its point with each coordinate kept at its distance from the side of the box it was nearer, and if
+  another face or edge of the same sort is much nearer there than the one the note names, the faces changed order
+  (a post cut down below the block's top it stood above makes the block's top the uppermost) and the pick is found by
+  where it was. Designs saved before v193 carry no notes and behave as before. Before, a
+  sketch on a face moved more than a quarter of the part's size lost its face, and a projected edge was taken as
+  the edge nearest where it was: on a sheet metal wall 2 mm thick, any move of more than 1 mm toward the inside took
+  the inside face's edges and the bend's start line instead, the outline no longer closed and holes drawn on it lost
+  their profiles; a block's top holes went without a word when the block grew taller. Tested by
+  SheetMetalTests.Faces.cs (a block's top and side, a turned part's end, a sheet plate and a sheet wall, moved and
+  resized, saved and opened, a post overtaking the block's top, each against the part built there).
+  A body moved as a whole keeps its picks too (v193): each body knows how it has been moved since it was made (its
+  Moves and Copies, Aligns, Scales, pattern and mirror copies, moves into another component, and the pieces split off
+  it), and a face or edge picked on it is noted in its own frame, as it was made. A Move before the sketch that is
+  later turned another way, or put in before it afterwards, then leaves the note fitting: where the pick was is
+  carried along with the body by how it moved since, and so is the sketch's plane, the frame it had then turned and
+  carried with the body, so what was drawn on the face keeps its place on it and turns with it. A primitive put on a
+  face (Box, Cylinder, Sphere, Torus, Cone, Dome, Polyhedron) and a construction plane offset from a face take the
+  same note as a sketch. Before, a sketch on a block turned 30° and then 90° was lost, or went to another face without a word
+  (holes drawn on the far side came through the block's 20 mm instead, with only a warning), and a primitive on a face
+  lost it once the part moved more than a quarter of its size. Joints and component moves never touched this (they
+  place the component, not the body). Tested by SheetMetalTests.Turns.cs (a block turned 30°, 90° and 180° about X,
+  Y and Z with holes in its top, far side or end, the turn changed again and again; a Move put in before the holes; a
+  turned copy; a box or cylinder on a face of a moved, resized, turned or carried block; a plane off a turned block's
+  top; saved and opened), each against the part made at the first angle and turned on by a second Move, and where a
+  sketch made at the new angle gets the same axes, against the block built there from scratch as well.
+  **L** line, **R** rectangle, **C** circle,
   **D** dimension (the line or point under the cursor highlights, picked ones stay highlighted; one line gives its length,
   two lines their angle — or their distance when they are parallel — a point and a line the distance between them, two
   concentric circles the gap between them, other circles their centre distance; with a circle or arc already selected
@@ -281,6 +315,22 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   it again. Join and New Body show none (their shape is in the result). It costs the preview one more display
   mesh, the tool's, made once for each change (0.4 to 40 ms for the shapes measured, what the same shape costs
   as a New Body).
+* **A slow preview does not hold the window** (v193). Every feature dialog's preview (a value typed, a pick, a
+  handle dragged, Move's handles, a setting changed from the console on the open dialog's feature) is worked out
+  apart from the window when it is not quick: the window goes on drawing, turning and answering, and the dialog's
+  note says **Working it out…** (blue, with a clock; after a second "Working it out… 4 s"). The view shows the
+  last preview until the new one is ready. A newer change drops the older one (on the desktop it stops within a
+  few hundredths of a second, also in the middle of a long join). **OK** pressed meanwhile is done when the preview
+  is ready (the dialog stays and says "OK when it is ready"); **Cancel** stops the work at once and leaves the
+  design as it was. A preview ready within a few hundredths of a second shows at once, as before (in the browser too: an ordinary
+  change is shown in the same frame, and the 304 operators take as long as on v192). What is shown is
+  always the design as it stands, worked out in the window, the work done apart only making that quick. Found with
+  a maker's connector: a Join with its body and washer took 11 to 12 s at every change and the window stood still
+  for it ("a full blown dead lock"); now it keeps answering and the join shows when it is done. **In the browser**
+  (no threads there) the work is done a feature at a time between frames: the page draws and answers between
+  features and a newer change drops the older one at the next feature, but one long feature (that join) still
+  holds the page for as long as it takes. Scripts and tests work their previews out at once, as before; a
+  screenshot (`--screenshot`) does too, unless `--background-previews` is given.
 * **What Join, Cut and Intersect work on when no bodies are chosen** (v192, the author's ruling of 21 Dec 2026).
   With Bodies left empty, the feature takes the bodies its shape meets, less:
   * **an inserted part's**: a STEP, STL or glTF file inserted, a KiCad footprint's model, a linked model, or the
@@ -536,6 +586,16 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   two skins it is cut from lie on each other all over the outside, the hardest thing to ask of a boolean).
   Inspect → Measure between two of the bodies reads the gap. `ops.feature.shell(thickness="4.88 mm", shells=3,
   gap="0.5 mm")`.
+  **Each its own wall and gap** (v193; the author: "once there is more than one shell there needs to be separate adjustment
+  for each inner shell with spacing"): **Inner Walls**, the same rows as the hollow Cylinder's and the Dome's, a
+  row to each shell inside the first with its Gap (the clear space to the shell outside it) and its Thickness,
+  added with **Add inner wall** and taken out with the cross. Inner wall n lies from the depth where the shell
+  outside it ends plus its gap, its thickness deep. The rows are offered while Shells is 1, and Shells and Gap
+  while there are no rows: the shells inside are said one way at a time (a script that gives both is refused in
+  those words). A Gap of 0 is taken as typed (the two shells touch). More than fit: "there is room for 2 shells
+  with these walls and gaps, not 3 (inner wall 2 would lie 18 to 23 mm in: ...)". Designs saved before have no
+  rows and are as they were. `ops.feature.shell(thickness="2 mm", inner_walls="1.5 3; 0.5 1")`: a shell 2 thick,
+  one 3 thick 1.5 inside it, one 1 thick 0.5 inside that.
 * **Offset Face** (Modify): moves the selected faces of a solid along their normals — a positive
   distance grows the body, a negative one shrinks it — and the faces around them extend or trim to follow, so a tapered
   wall keeps its taper and a hole or shaft changes radius; faces tangent to a selected face (a round and its walls) move
@@ -1046,15 +1106,15 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     relief_depth=, tear_width=, corner_relief=, corner_relief_size=, rename_to=)`): the thickness, the inside radius of a bend and the K-factor (where in
     the thickness the sheet keeps its length when bent: 0 the inside face, 1 the outside) that every sheet feature of
     a body reads, the relief cut beside a narrow flange (a rectangular notch or a tear), and the corner relief cut
-    where two bends meet at a closed corner (Round, Square or Tear; see Edge Flange). Rules are saved with the
+    where two bends meet at a closed corner (Round, Square, Tear or Tear-drop; see Edge Flange). Rules are saved with the
     design; each value is an expression, and `thickness` and `bend_radius` are names inside a rule
     (`bend_radius = thickness`). Changing a rule remakes every part that uses it. `ops.sheet.rule_remove(name=)`
     removes one that nothing uses.
     **Changing the rules in the window.** The rules are in the Browser under **Sheet Metal Rules**, and they are
     changed there, in place (nothing pops up). A click on a rule opens its values under its row: Name, Thickness,
-    Bend Radius, K-Factor, Bend Relief, Relief Width, Relief Depth, Tear Width, Corner Relief (Round, Square or Tear:
-    what an Edge Flange cuts where two bends meet at a closed corner) and Corner Relief Size (how far a round or
-    square relief reaches from the corner point; "thickness + bend_radius" to start), then a line saying what they come to
+    Bend Radius, K-Factor, Bend Relief, Relief Width, Relief Depth, Tear Width, Corner Relief (Round, Square, Tear or
+    Tear-drop: what an Edge Flange cuts where two bends meet at a closed corner) and Corner Relief Size (how far a
+    round, square or tear-drop relief reaches from the corner point; "thickness + bend_radius" to start), then a line saying what they come to
     and which features use the rule ("1.5 mm thick, bend radius 1.5 mm, K-factor 0.44. Used by Plate."). A value
     typed over is taken at once: the features that use the rule are built again (also the one in an open dialog),
     and each change is one undo step. A new Name is followed by the features that name the rule. **Add rule**, under
@@ -1140,9 +1200,13 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     walls are cut on the plane halfway between them (45 degrees at a square corner), the gap measured square across
     between the two cut faces. Either way the walls run on past the ends of their bends, and each bend stops short
     of the corner, where a **corner relief** is cut from the plate: **Round** (the rule's starting choice; a quarter
-    round where the two bends begin), **Square**, or **Tear** (no hole: the bends stop the rule's tear width short of
-    each other, the tightest corner). Round and Square reach the **Corner Relief Size** from the corner point (the
-    round's radius, the square's side; the rule's is "thickness + bend_radius"). The relief is the rule's (**Rule's
+    round where the two bends begin), **Square**, **Tear** (no hole: the bends stop the rule's tear width short of
+    each other, the tightest corner), or **Tear-drop** (v193; the author's ruling of 20 Dec 2026 offered it, and v189 had
+    built a plain tear in its place): straight sides along the two bends' starting lines from the corner point to
+    where the bends stop, closed by a round end that touches both there (at a square corner the round's radius is
+    the size, its centre the size from each line; the cut is the square of the size and three quarters of the
+    circle). Round, Square and Tear-drop reach the **Corner Relief Size** from the corner point (the round's
+    radius, the square's side, the tear-drop's straight sides; the rule's is "thickness + bend_radius"). The relief is the rule's (**Rule's
     Corner Relief**) unless the feature sets its own (Corner Relief and Relief Size in the dialog). The dialog says
     what the corners came to ("4 corners: the walls stand exactly 0.25 mm apart (the wall on the longer edge runs
     through); a round corner relief reaching 3 mm is cut into the plate."). A gap of 0 is taken as typed: the walls
@@ -1169,6 +1233,19 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
     Refused in words: a curved edge, an edge across the
     thickness or where a bend begins, a bevelled plate edge, a height the bend alone uses up, a wall that would run
     into the part.
+    **The folds keep to their edges when the plate is moved or resized** (v193). A picked edge carries the point
+    where its middle was; when the plate moved or changed size, the edge nearest that point could be another one,
+    and a fold jumped there with no word (a wall on the far edge and one on the right edge, the plate moved by
+    (40, 25) in its sketch: both walls landed on other edges), or was refused once the plate had moved more than a
+    quarter of its size. Now Edge Flange and Hem note, when an edge is picked, where it lies on its plate: the plate,
+    the side of its outline, the top or bottom face and how far along (saved with the feature as EdgeSides; nothing
+    to set), and find the edge there. If the note no longer fits the plates (the features before were changed so
+    that the plate is not there, or its outline was drawn again with another number of sides) the edge is found as
+    before; if it fits but no edge is left at that place, it is refused in words ("The edge this flange was put on
+    is no longer there ... Re-select it."). Designs saved before v193, and edges not along a plate's side (a hole's,
+    a cut's), are found as before. Tested by moving and resizing the plate under a tray, two flanges and a hem,
+    with holes drawn on the plate before (SheetMetalTests.Jumps.cs), each against the part built there from the
+    start. A sketch on a face, and projected edges, keep to their face and edges too (v193; see Sketch above).
   * **Flat Pattern** (`ops.feature.sheet_flat_pattern(bodies=, placement=)`): the body laid flat as a body of its
     own beside the part, clear of every other body and of the blanks laid out before it (two parts of one design
     never get their blanks stacked; the blank can be moved afterwards and its bend lines go with it). In the 3D view
@@ -1385,6 +1462,16 @@ times both devices and Auto's first render. Auto's tests inject device speeds in
 * **Configurations**: PNG batch export renders on the UI thread.
 * **Sketch solver**: splines support coincidence, point-on-curve and tangency at shared end points;
   equal/symmetric/midpoint do not apply to splines.
+* **Picked faces, edges and profiles** are found again after an edit by where they were (a face's middle and
+  normal, an edge's middle and direction, a profile's middle and area). A profile that moved unchanged keeps its
+  place in the sketch's list (ordered by position) and is taken from there (v193: before, the profile around the
+  point where it had been was taken, and a hole drawn on projected edges, its part moved further than the hole's
+  size, cut the part away round it instead). Edge Flange and Hem find their edges on their plate's side (v193, see
+  Edge Flange). Still found by where they were: a sketch's face and projected edges, the edges of a round or a
+  chamfer, the faces of a shell. After a move of more than about a quarter of the part's size they are lost and
+  the feature asks for them to be picked again. A sheet metal wall's projected outline was lost after a move of
+  only (8, 4) mm, so holes drawn on it lost their profiles (the edges of the wall's other face lie the thickness
+  away; not yet looked into).
 
 ## Repository layout
 

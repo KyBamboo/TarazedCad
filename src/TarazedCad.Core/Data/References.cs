@@ -14,6 +14,12 @@ public sealed record PlaneRef
     /// <summary>Body key (Kind = Face).</summary>
     public string? BodyKey { get; init; }
     public TopoRef? Face { get; init; }
+    /// <summary>
+    /// Which of the body's faces it was, by its place among them (Kind = Face; v193): it is found by this while the
+    /// note fits the body, however far the face has moved, and by <see cref="Face"/>'s point otherwise. Null in designs
+    /// saved before.
+    /// </summary>
+    public TopoNote? FaceNote { get; init; }
     /// <summary>Explicit frame (Kind = Custom).</summary>
     public Frame3d? Frame { get; init; }
     /// <summary>Flip the plane normal.</summary>
@@ -23,7 +29,7 @@ public sealed record PlaneRef
     public static PlaneRef XZ => new() { Kind = PlaneRefKind.OriginXZ };
     public static PlaneRef YZ => new() { Kind = PlaneRefKind.OriginYZ };
     public static PlaneRef OfConstruction(string id) => new() { Kind = PlaneRefKind.Construction, FeatureId = id };
-    public static PlaneRef OfFace(string bodyKey, TopoRef face) => new() { Kind = PlaneRefKind.Face, BodyKey = bodyKey, Face = face };
+    public static PlaneRef OfFace(string bodyKey, TopoRef face, TopoNote? note = null) => new() { Kind = PlaneRefKind.Face, BodyKey = bodyKey, Face = face, FaceNote = note };
     public static PlaneRef OfFrame(Frame3d f) => new() { Kind = PlaneRefKind.Custom, Frame = f };
 
     public override string ToString() => Kind switch

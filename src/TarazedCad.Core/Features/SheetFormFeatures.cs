@@ -248,6 +248,17 @@ public sealed class SheetHemFeature : Feature
     [Prop("Edges", Subtype = PropSubtype.TopoSelection, Order = -50, Description = "Straight edges where a plate's big face meets its side. The hem folds over the face the edge is on.")]
     public List<BodyTopoRef> Edges { get; set; } = new();
 
+    /// <summary>Where each edge lay on its plate when it was picked, as for Edge Flange (v193).</summary>
+    public List<SheetEdgeSide>? EdgeSides { get; set; }
+    private List<BodyTopoRef>? _edgesSeen;
+    public override bool OnInputs(Document doc, EvalState before, InputsEvent what)
+    {
+        var notes = EdgeSides;
+        bool changed = SheetWalls.NoteSides(before, what, Edges, ref notes, ref _edgesSeen);
+        EdgeSides = notes;
+        return changed;
+    }
+
     [Prop("Kind", Description = "Closed: folded flat, the return 0.1 mm off the plate (a bend is a true arc and needs some radius). Open: folded back with the gap given. Teardrop and Rolled are not built.")]
     [JsonConverter(typeof(LenientEnum<SheetHemKind>))] public SheetHemKind Type { get; set; } = SheetHemKind.Closed;
 
@@ -304,6 +315,7 @@ public sealed class SheetHemFeature : Feature
             EndOffset = () => ctx.Length(EndOffset, "Offset at End"),
             Gap = cornerGap,
             Noun = "hem",
+            Sides = EdgeSides,
         });
     }
 

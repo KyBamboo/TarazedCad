@@ -138,6 +138,21 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote, IDialogNoteAc
     [Prop("Edges", Subtype = PropSubtype.TopoSelection, Order = -50, Description = "Straight edges where a plate's big face meets its side. The wall turns to the side of the face the edge is on.")]
     public List<BodyTopoRef> Edges { get; set; } = new();
 
+    /// <summary>
+    /// Where each edge lay on its plate when it was picked (the plate, the side of its outline, how far along): the
+    /// flange finds its edges there, so that a plate moved or resized under it keeps its folds on the same sides
+    /// (v193). None in designs saved before, and for an edge not along a plate's side: those are found by where they were.
+    /// </summary>
+    public List<SheetEdgeSide>? EdgeSides { get; set; }
+    private List<BodyTopoRef>? _edgesSeen;
+    public override bool OnInputs(Document doc, EvalState before, InputsEvent what)
+    {
+        var notes = EdgeSides;
+        bool changed = SheetWalls.NoteSides(before, what, Edges, ref notes, ref _edgesSeen);
+        EdgeSides = notes;
+        return changed;
+    }
+
     [Prop("Height", Subtype = PropSubtype.Distance)] public Expr Height { get; set; } = "20 mm";
 
     [Prop("Measured From", Description = "Outer: from the outside corner the plate and wall would make if the bend were sharp. Inner: from the inside corner. Bend: the flat wall alone, past the bend.")]
@@ -172,10 +187,10 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote, IDialogNoteAc
     [Prop("Rule's Corner Relief", ShowIf = "Corner!=Open", Description = "Use the corner relief of the body's sheet metal rule.")]
     public bool RuleCornerRelief { get; set; } = true;
 
-    [Prop("Corner Relief", ShowIf = "Corner!=Open & !RuleCornerRelief", Description = "What is cut from the plate where the two bends meet. Round or Square: the bends stop the relief size short of the corner point and a round or square of that size is cut into the plate there. Tear: the bends stop only the rule's tear width short (the tightest corner).")]
+    [Prop("Corner Relief", ShowIf = "Corner!=Open & !RuleCornerRelief", Description = "What is cut from the plate where the two bends meet. Round or Square: the bends stop the relief size short of the corner point and a round or square of that size is cut into the plate there. Tear: the bends stop only the rule's tear width short (the tightest corner). Tear-drop: the bends stop the relief size short, as for Round, and a tear-drop is cut (straight sides along the bends' starting lines to where they stop, a round end touching both).")]
     [JsonConverter(typeof(LenientEnum<CornerReliefKind>))] public CornerReliefKind CornerRelief { get; set; } = CornerReliefKind.Round;
 
-    [Prop("Relief Size", Subtype = PropSubtype.Distance, ShowIf = "Corner!=Open & !RuleCornerRelief & CornerRelief!=Tear", Description = "How far a round or square corner relief reaches from the corner point (the round's radius, the square's side).")]
+    [Prop("Relief Size", Subtype = PropSubtype.Distance, ShowIf = "Corner!=Open & !RuleCornerRelief & CornerRelief!=Tear", Description = "How far a round, square or tear-drop corner relief reaches from the corner point along the bends' starting lines (the round's radius, the square's side, the tear-drop's straight sides).")]
     public Expr CornerReliefSize { get; set; } = "3 mm";
 
     // A design saved before the corner could be closed (December 2026) has no Corner Type, or "Open" (designs from
@@ -206,7 +221,7 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote, IDialogNoteAc
             if (c.Closed == 0)
                 return c.Kept > 0 ? $"No corner here can be closed (an inside corner of the plate, or a flange that stops short of its corner keeps the corner from before)." : null;
             string how = Corner == SheetCornerType.Mitre ? "both walls cut on the plane between them" : FlipOverlap ? "the wall on the shorter edge runs through" : "the wall on the longer edge runs through";
-            string relief = c.Relief == CornerReliefKind.Tear ? "the bends stop a tear width short of each other" : $"a {c.Relief.ToString().ToLowerInvariant()} corner relief reaching {c.Reach:0.###} mm is cut into the plate";
+            string relief = c.Relief == CornerReliefKind.Tear ? "the bends stop a tear width short of each other" : $"a {(c.Relief == CornerReliefKind.TearDrop ? "tear-drop" : c.Relief.ToString().ToLowerInvariant())} corner relief reaching {c.Reach:0.###} mm is cut into the plate";
             string kept = c.Kept > 0 ? $" {c.Kept} corner{(c.Kept == 1 ? " keeps" : "s keep")} the corner from before (an inside corner of the plate, or a flange that stops short of it)." : "";
             return $"{c.Closed} corner{(c.Closed == 1 ? "" : "s")}: the walls stand exactly {c.Gap:0.###} mm apart ({how}); {relief}.{kept}";
         }
@@ -264,6 +279,7 @@ public sealed class SheetEdgeFlangeFeature : Feature, IDialogNote, IDialogNoteAc
             Relief = rule => RuleCornerRelief ? (rule.CornerRelief, rule.CornerReliefSize) : (CornerRelief, CornerRelief == CornerReliefKind.Tear ? rule.TearWidth : ctx.Length(CornerReliefSize, "Corner Relief Size")),
             // (For the dialog's note; not part of what is made.)
             Corners = (closed, kept, radius, kind, reach) => _corner = new CornerSaid(radius, gap, angle, Edges.Count, closed, kept, kind, reach),
+            Sides = EdgeSides,
         });
     }
 

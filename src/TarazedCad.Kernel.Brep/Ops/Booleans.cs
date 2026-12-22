@@ -262,6 +262,7 @@ internal static partial class Booleans
         foreach (var sa in sidesA)
             foreach (var sb in sidesB)
             {
+                KernelWork.Check(); // (a long cut of two spline bodies stops here when it is no longer wanted)
                 if (!Overlap(sa.Box, sb.Box) || shared.Any(x => ReferenceEquals(x.A, sa) && ReferenceEquals(x.B, sb))) continue;
                 if (touchOnly || onlyCutter != null && !ReferenceEquals(sb.Face, onlyCutter)) { meets[(sa, sb)] = (new List<Curve3>(), new List<Vec3d>()); continue; }
                 // A flat face does not cut a face whose box lies wholly to one side of its plane. (The boxes of the
@@ -667,6 +668,7 @@ internal static partial class Booleans
         foreach (var sa in sidesA)
             foreach (var sb in sidesB)
             {
+                KernelWork.Check();
                 if (!Overlap(sa.Box, sb.Box)) continue;
                 var one = shared.FirstOrDefault(x => ReferenceEquals(x.A, sa) && ReferenceEquals(x.B, sb));
                 if (one.A != null)

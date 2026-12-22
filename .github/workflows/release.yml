@@ -35,8 +35,8 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
 
@@ -74,7 +74,7 @@ jobs:
 
       - name: Keep the unsigned package with the run
         id: unsigned
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: TarazedCad-${{ env.TAG }}-win-x64
           path: out/
@@ -103,7 +103,7 @@ jobs:
 
       - name: Keep the zip with the run
         if: github.event_name != 'release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ${{ env.ZIP }}
           path: ${{ env.ZIP }}

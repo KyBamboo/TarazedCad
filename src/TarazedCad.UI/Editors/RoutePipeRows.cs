@@ -134,7 +134,7 @@ public static class RoutePipeRows
         }
         var add = l.Row();
         Drawn["add"] = add;
-        if (ui.Button(new Rect(add.X, add.Y, add.W, add.H), Selected >= 0 && Selected < points.Count - 1 ? $"Add point after {Selected + 1}" : "Add point", "add", idOverride: id + ":add"))
+        if (ui.Button(new Rect(add.X, add.Y, add.W, add.H), Selected >= 0 && Selected < points.Count - 1 ? $"Add point after {Selected + 1}" : "Add point", "plus", idOverride: id + ":add"))
         {
             int after = Selected >= 0 && Selected < points.Count ? Selected : points.Count - 1;
             Vec3d here = points[after].P;

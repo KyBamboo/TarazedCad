@@ -522,6 +522,8 @@ public static class Icons
             case "search": pen.Circle(6.5f, 6.5f, 4.5f, null, ink); pen.L(10, 10, 14.5f, 14.5f, ink, 1.8f); break;
             case "console": pen.Rect(1.5f, 2.5f, 13, 11, Col.Hex("#262626"), ink, 1); pen.Outline(Col.Hex("#7CD07C"), false, 4, 6, 6.5f, 8, 4, 10); pen.L(8, 10.5f, 12, 10.5f, Col.Hex("#7CD07C")); break;
             case "info": pen.Circle(8, 8, 6.5f, T(Blue), null); pen.Dot(8, 4.8f, 1.1f, Col.White); pen.L(8, 7.3f, 8, 12, Col.White, 1.6f); break;
+            // A preview being worked out apart from the window (FeatureDialog): a clock face.
+            case "clock": pen.Circle(8, 8, 6.5f, T(Blue), null); pen.L(8, 8, 8, 3.8f, Col.White, 1.6f); pen.L(8, 8, 11, 9.8f, Col.White, 1.6f); break;
             case "warning": pen.Poly(T(Gold), 8, 1.5f, 15, 14, 1, 14); pen.L(8, 5.5f, 8, 10, Col.Black, 1.4f); pen.Dot(8, 12, 0.9f, Col.Black); break;
             case "error": pen.Circle(8, 8, 6.5f, T(Red)); pen.L(5.5f, 5.5f, 10.5f, 10.5f, Col.White, 1.6f); pen.L(10.5f, 5.5f, 5.5f, 10.5f, Col.White, 1.6f); break;
             case "timeline": pen.L(1, 8, 15, 8); for (int i = 0; i < 4; i++) pen.Rect(1.5f + i * 3.6f, 5.5f, 2.6f, 5, LT(Blue), ink, 0.5f); break;

@@ -240,6 +240,25 @@ public sealed partial class Workbench : IUiHost
     /// nothing may keep it past a frame; read it again.
     /// </summary>
     public CadSession Session { get; private set; }
+
+    /// <summary>
+    /// Whether feature dialogs work their previews out apart from the window (CadSession.Background), so a slow one
+    /// leaves the window drawing and answering: the desktop window and the page turn it on; tests and scripts leave
+    /// it off and work synchronously.
+    /// </summary>
+    public bool BackgroundPreviews { get => _backgroundPreviews; set { _backgroundPreviews = value; UseBackground(Session); } }
+    private bool _backgroundPreviews;
+
+    /// <summary>Wakes the host's window from another thread (the desktop's posts an empty event); may be null.</summary>
+    public Action? Wake { get; set; }
+
+    // The session in front works its previews out as the workbench says, and hands them back through Post.
+    private void UseBackground(CadSession s)
+    {
+        s.Background.Enabled = _backgroundPreviews;
+        s.Background.Post = Post;
+        s.Background.Wake = () => { _redraw = true; Wake?.Invoke(); };
+    }
     public Ui Ui { get; }
     public IPlatformServices Platform { get; }
     public Preferences Prefs { get; }
@@ -515,7 +534,7 @@ public sealed partial class Workbench : IUiHost
             PropSubtype.PointSelection => sel.Where(s => s.Kind == SelKind.SketchPoint).Select(s => new SketchPointRef(s.Key, s.Index)).ToList(),
             PropSubtype.PlaneSelection => sel.LastOrDefault() is { } last ? last.Kind switch
             {
-                SelKind.Face when last.Topo != null => PlaneRef.OfFace(last.Key, last.Topo.Value),
+                SelKind.Face when last.Topo != null => PlaneRef.OfFace(last.Key, last.Topo.Value, CreateSketchOp.FaceNote(Session, last.Key, last.Index)),
                 SelKind.ConstructionPlane => PlaneRef.OfConstruction(last.Key),
                 SelKind.OriginPlane => last.Key switch { "XZ" => PlaneRef.XZ, "YZ" => PlaneRef.YZ, _ => PlaneRef.XY },
                 _ => null,
