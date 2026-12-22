@@ -20,7 +20,7 @@ public abstract class ProfileFeature : Feature
 
     [Prop("Operation", Order = 50)] public FeatureOperation Operation { get; set; } = FeatureOperation.NewBody;
 
-    [Prop("Bodies", Subtype = PropSubtype.BodySelection, Order = 51, ShowIf = "Operation!=NewBody", Description = "Bodies to join/cut/intersect. Empty = every body the result touches.")]
+    [Prop("Bodies", Subtype = PropSubtype.BodySelection, Order = 51, ShowIf = "Operation!=NewBody", Description = "Bodies to join/cut/intersect. Empty = the bodies the result touches, less inserted parts, bodies hidden when it was made and, for Join, other components' bodies.")]
     public List<string> TargetBodies { get; set; } = new();
 
     public override string? MissingInput() => Profiles.Count == 0 && FaceProfiles.Count == 0 ? "Select a profile." : null;
@@ -52,8 +52,10 @@ public abstract class ProfileFeature : Feature
     {
         Profiles = selection.OfKind(SelKind.Profile).Where(s => s.Profile != null).Select(s => s.Profile!).ToList();
         FaceProfiles = selection.OfKind(SelKind.Face).Where(s => s.Topo != null).Select(s => new BodyTopoRef(s.Key, s.Topo!.Value)).ToList();
-        // Default operation: Join once there is a solid to join to, New Body for the first body.
-        if (FaceProfiles.Count > 0 || state.Bodies.Any(b => b.Shape != null)) Operation = FeatureOperation.Join;
+        // Default operation: Join once there is a solid of the feature's own component to join to, New Body for the
+        // first body. A solid of another component (an imported part) is not joined to by itself (see
+        // EvalContext.ApplyOperation), so a profile drawn on one starts as a new body.
+        if (state.Bodies.Any(b => b.Shape != null && b.ComponentId == ComponentId)) Operation = FeatureOperation.Join;
         return Profiles.Count > 0 || FaceProfiles.Count > 0;
     }
 }
@@ -509,7 +511,13 @@ public abstract class PrimitiveFeature : Feature
     public override bool InitFromSelection(Selection selection, EvalState state, Document doc)
     {
         var face = selection.OfKind(SelKind.Face).FirstOrDefault();
-        if (face?.Topo != null) { Plane = PlaneRef.OfFace(face.Key, face.Topo.Value); Operation = FeatureOperation.Join; return true; }
+        if (face?.Topo != null)
+        {
+            Plane = PlaneRef.OfFace(face.Key, face.Topo.Value);
+            // Joined to the body it stands on when that body is of its own component (see ProfileFeature).
+            if (state.Body(face.Key)?.ComponentId == ComponentId) Operation = FeatureOperation.Join;
+            return true;
+        }
         var cp = selection.OfKind(SelKind.ConstructionPlane).FirstOrDefault();
         if (cp != null) { Plane = PlaneRef.OfConstruction(cp.Key); return true; }
         var op = selection.OfKind(SelKind.OriginPlane).FirstOrDefault();

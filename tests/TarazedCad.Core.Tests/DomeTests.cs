@@ -187,6 +187,59 @@ public static class DomeTests
         }
     });
 
+    /// <summary>
+    /// A probe, not a test: which way each hollow dome's wall (and each inner wall) is made on each kernel, the Tarazed
+    /// kernel's shell, the cavity handed over as OpenCascade's text, or ruled bands, whether the body is the Tarazed
+    /// kernel's own, and how close its volume comes to the formula's; written to the file named by
+    /// TARAZEDCAD_DOME_PROBE. Domes of revolution and oval ones, walls from thin to close to the curvature limit.
+    /// </summary>
+    [Test]
+    public static void ProbeWays()
+    {
+        var file = Environment.GetEnvironmentVariable("TARAZEDCAD_DOME_PROBE");
+        if (string.IsNullOrEmpty(file)) throw new SkipException("a probe: set TARAZEDCAD_DOME_PROBE to a file");
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        // (a, b, c) semi-axes and height; d the depth of an inner wall (0: the dome's own wall); t the wall. The limit
+        // is s²/p (s the shortest semi-axis, p the longest): the walls go from thin to close to it.
+        var cases = new List<(double A, double B, double C, double D, double T)>();
+        foreach (var (a, b, c) in new[] { (20.0, 20.0, 10.0), (20.0, 20.0, 40.0), (15.0, 15.0, 5.0), (10.0, 10.0, 30.0),
+                                          (30.0, 20.0, 20.0), (30.0, 20.0, 10.0), (15.0, 12.0, 40.0), (50.0, 10.0, 10.0), (40.0, 30.0, 5.0) })
+        {
+            double lim = DomeGeometry.MinCurvatureRadius(a, b, c);
+            foreach (var share in new[] { 0.1, 0.5, 0.9, 0.98 }) cases.Add((a, b, c, 0, Math.Round(share * lim, 4)));
+            cases.Add((a, b, c, Math.Round(0.2 * lim, 4), Math.Round(0.3 * lim, 4)));
+        }
+        // And walls of more than half the dome's height (the inside then ends less than a wall below the base), and
+        // inner walls reaching that deep.
+        cases.AddRange(new[] { (30.0, 20.0, 20.0, 0.0, 10.5), (30, 20, 20, 0, 11), (30, 20, 20, 0, 11.9), (21, 20, 20, 0, 12), (21, 20, 20, 0, 15),
+                               (21, 20, 20, 0, 17), (20, 20, 15, 0, 8), (20, 20, 15, 0, 10), (30, 20, 20, 6, 5), (21, 20, 20, 8, 8), (20, 20, 15, 5, 4.5) });
+        var kernels = new List<(string Name, KernelChoice Choice)> { ("tarazed-only", KernelChoice.TarazedOnly) };
+        using var w = new StreamWriter(file) { AutoFlush = true };
+        w.WriteLine("kernel\ta\tb\tc\td\tt\tway\town\tvolume\tformula\trel\tms\tnote");
+        foreach (var (name, choice) in kernels)
+        {
+            using var k = KernelFactory.Create(choice, out _);
+            foreach (var (a, b, c, d, t) in cases)
+            {
+                var ways = new List<string>();
+                DomeGeometry.WayTaken = ways.Add;
+                var notes = new List<string>();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Shape? r = null; string err = "";
+                try { r = d > 0 ? DomeGeometry.InnerWall(k, Frame3d.XY, a, b, c, d, t) : DomeGeometry.Build(k, Frame3d.XY, a, b, c, t, notes); }
+                catch (Exception e) { err = e.Message; }
+                finally { DomeGeometry.WayTaken = null; }
+                long ms = clock.ElapsedMilliseconds;
+                string way = r == null ? "refused" : string.Join("+", ways);
+                string own = r == null ? "" : r is TarazedCad.Kernel.Brep.BrepShape || r is TarazedCad.Kernel.Brep.HybridShape { IsNative: true } ? "own" : "other";
+                double figure = d > 0 ? WallVolume(a, b, c, d + t) - WallVolume(a, b, c, d) : WallVolume(a, b, c, t);
+                double v = r == null ? double.NaN : k.MassProperties(r).Volume;
+                w.WriteLine(string.Join("\t", name, a.ToString(inv), b.ToString(inv), c.ToString(inv), d.ToString(inv), t.ToString(inv), way, own,
+                    v.ToString("F6", inv), figure.ToString("F6", inv), ((v - figure) / figure).ToString("E2", inv), ms.ToString(inv), (err + " " + string.Join(" ", notes)).Trim()));
+            }
+        }
+    }
+
     [Test]
     public static void HollowOvalDomeHasAConstantWall() => Kernels.ForEach((s, kernel) =>
     {
@@ -231,6 +284,74 @@ public static class DomeTests
             FirstHitUpTheAxis(d.Mesh, c - t, Exact(s) ? 0.01 : 0.05, what);
             Kernels.Ok(s.Call("ed.undo"), s);
         }
+    });
+
+    /// <summary>
+    /// A wall more than half as thick as the dome is high, on the Tarazed kernel. The inside of such a dome comes to
+    /// its lowest point less than a wall below the base, so the base moved out a whole wall (to let the inside out
+    /// through it) passed below the inside altogether and the shell was refused; with OpenCascade behind it the
+    /// dome went to OpenCascade (a fitted face handed over as its text). The base is moved out by less now, which
+    /// does not change the hollow. The Tarazed kernel's own body, the wall the thickness to a millionth of a
+    /// millimetre, the volume the formula's to two parts in a million; an inner wall that deep the same. A wall
+    /// within a tenth of the tightest radius of curvature, which it does not move a face in for, the Tarazed kernel
+    /// by itself makes since v192 with the fitted face (DomeCavity, within 0.1 µm of the true offset) as its own
+    /// spline face, where it said it could not before: a wall and an inner wall, the volume the formula's to two parts
+    /// in a million, the inner face's points within the fit's 0.1 µm.
+    /// </summary>
+    [Test]
+    public static void ADomesWallMayBeMoreThanHalfItsHeight() => Kernels.ForEach((s, kernel) =>
+    {
+        if (kernel is not ("tarazed" or "tarazed-only")) return;
+        // (Semi-axes 30, 20, 20: the limit is 13.333 and the inside ends 20 − 11 = 9 below the base. Semi-axes 21,
+        // 20, 20: the limit is 19.05 and the inside ends 5 below.)
+        foreach (var (l, w, h, t) in new[] { (60.0, 40.0, 20.0, 11.0), (42.0, 40.0, 20.0, 15.0) })
+        {
+            Kernels.Ok(s.Call("feature.oval_dome", Args(("length", $"{l} mm"), ("width", $"{w} mm"), ("height", $"{h} mm"), ("hollow", true), ("wall_thickness", $"{t} mm"))), s);
+            double a = l / 2, b = w / 2, c = h;
+            var what = $"hollow oval dome {l}×{w}×{h}, wall {t}";
+            var d = Last(s);
+            Assert.True(d.Shape is TarazedCad.Kernel.Brep.BrepShape or TarazedCad.Kernel.Brep.HybridShape { IsNative: true }, $"{what}: hollowed by the Tarazed kernel itself");
+            Assert.Equal(3, d.Mesh.Faces.Count, $"{what}: outer, inner and base face");
+            Assert.True(CheckWall(d.Mesh, a, b, c, t, 1e-6, what) > 100, $"{what}: vertices on the inner surface");
+            Assert.RelNear(WallVolume(a, b, c, t), d.Volume, 2e-6, $"{what} volume");
+            FirstHitUpTheAxis(d.Mesh, c - t, 0.01, what);
+            Kernels.Ok(s.Call("ed.undo"), s);
+        }
+        // An inner wall from 8 to 16 inside the 42 × 40 × 20 (its inside ends 4 below the base).
+        int before = s.State.Bodies.Count;
+        Kernels.Ok(s.Call("feature.oval_dome", Args(("length", "42 mm"), ("width", "40 mm"), ("height", "20 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("inner_walls", "6 8"))), s);
+        var f = s.Doc.Features.Last();
+        Assert.Equal(FeatureHealth.Ok, f.Health, f.HealthMessage ?? "");
+        var inner = s.State.Bodies.Where(x => x.CreatedBy == f.Id && x.Shape != null).Last();
+        Assert.True(inner.Shape is TarazedCad.Kernel.Brep.BrepShape or TarazedCad.Kernel.Brep.HybridShape { IsNative: true }, "the inner wall: the Tarazed kernel's own");
+        Assert.RelNear(WallVolume(21, 20, 20, 16) - WallVolume(21, 20, 20, 8), s.Kernel.MassProperties(inner.Shape!).Volume, 2e-6, "the inner wall from 8 to 16: volume");
+        Kernels.Ok(s.Call("ed.undo"), s);
+        if (kernel != "tarazed-only") return;
+        // 13 of the 13.333, and an inner wall from 8 to 13: the fitted face, the Tarazed kernel's own.
+        var ways = new List<string>();
+        DomeGeometry.WayTaken = ways.Add;
+        try
+        {
+            Kernels.Ok(s.Call("feature.oval_dome", Args(("length", "60 mm"), ("width", "40 mm"), ("height", "20 mm"), ("hollow", true), ("wall_thickness", "13 mm"))), s);
+            var near = Last(s);
+            Assert.Equal(FeatureHealth.Ok, s.Doc.Features.Last().Health, s.Doc.Features.Last().HealthMessage ?? "");
+            Assert.True(ways.Contains("the Tarazed kernel's fitted face"), "a wall of 13 of the 13.333: " + string.Join(", ", ways));
+            Assert.True(near.Shape is TarazedCad.Kernel.Brep.BrepShape, "a wall of 13 of the 13.333: the Tarazed kernel's own body");
+            Assert.Equal(3, near.Mesh.Faces.Count, "a wall of 13 of the 13.333: outer, inner and base face");
+            Assert.True(CheckWall(near.Mesh, 30, 20, 20, 13, DomeCavity.Tolerance, "a wall of 13 of the 13.333") > 100, "a wall of 13: vertices on the inner surface");
+            Assert.RelNear(WallVolume(30, 20, 20, 13), near.Volume, 2e-6, "a wall of 13 of the 13.333: volume");
+            Kernels.Ok(s.Call("ed.undo"), s);
+            ways.Clear();
+            Kernels.Ok(s.Call("feature.oval_dome", Args(("length", "60 mm"), ("width", "40 mm"), ("height", "20 mm"), ("hollow", true), ("wall_thickness", "2 mm"), ("inner_walls", "6 5"))), s);
+            var g = s.Doc.Features.Last();
+            Assert.Equal(FeatureHealth.Ok, g.Health, g.HealthMessage ?? "");
+            Assert.True(ways.Contains("the Tarazed kernel's fitted face"), "an inner wall from 8 to 13: " + string.Join(", ", ways));
+            var deep = s.State.Bodies.Where(x => x.CreatedBy == g.Id && x.Shape != null).Last();
+            Assert.True(deep.Shape is TarazedCad.Kernel.Brep.BrepShape, "an inner wall from 8 to 13: the Tarazed kernel's own");
+            Assert.RelNear(WallVolume(30, 20, 20, 13) - WallVolume(30, 20, 20, 8), s.Kernel.MassProperties(deep.Shape!).Volume, 2e-6, "an inner wall from 8 to 13: volume");
+            Kernels.Ok(s.Call("ed.undo"), s);
+        }
+        finally { DomeGeometry.WayTaken = null; }
     });
 
     [Test]

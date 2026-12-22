@@ -6,6 +6,14 @@
 
 **Free and easy 3D CAD. By Kyle Tucker.**
 
+### Try it now in your browser: **[tarazedcad.com](https://tarazedcad.com/)**
+
+Nothing to install, no account, nothing uploaded: the whole program runs in the page. Like it? [Download it for
+Windows](https://github.com/KyBamboo/TarazedCad/releases/latest).
+
+**Free for any use, commercial too.** What you design with TarazedCad is yours: sell it, make it, share it. No
+licence to buy, no subscription, no limit on commercial work.
+
 A parametric 3D CAD program in C#, with the workflow of the mainstream mechanical CAD programs: sketches held by
 constraints, a timeline of features you can roll back and edit, named parameters, assemblies, drawings, and
 STEP in and out. It runs as a desktop program on Windows and Linux, and **in a web browser with nothing to
@@ -161,6 +169,12 @@ If TarazedCad is useful to you, you can [buy me a coffee](https://buymeacoffee.c
 ## Licence
 
 MIT. Copyright (c) 2026 Kyle Tucker, Tucker.Kyle@Live.com. See [LICENSE](LICENSE).
+
+**Your designs are yours.** Everything you design with TarazedCad (parts, assemblies, drawings, renders, exported
+files) belongs to you, to use for anything, commercial work included: no licence, fee or credit is needed. The
+program itself is under the MIT licence, which also allows commercial use. The samples are part of the source,
+under the same licence: start from them freely. Files you bring in from others (a maker's STEP model, say) keep
+their own terms.
 
 A few file decoders are ports of open-source reference code and keep their own licences, and the browser
 version ships two DejaVu fonts under their own free licence: see

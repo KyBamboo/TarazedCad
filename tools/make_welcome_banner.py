@@ -1,5 +1,5 @@
 # The Welcome dialog's banner (the top of the dialog, in the manner of the social preview picture, tools/make_social.py):
-# left, the icon with the name, the motto in italics on three lines and one grey line; right, the sample rocket as the
+# left, the icon with the name, the motto in italics on three lines and two grey lines; right, the sample rocket as the
 # page rendered it, fading into the dialog's own background on every side, so that no edge of the photograph shows. It is drawn at twice the size it is shown at (1280 x 340 for 640 x 170), for sharp screens, and written to
 # assets/welcome/banner.png, which the UI assembly carries (TarazedCad.UI.csproj) and Chrome.cs draws.
 # The background is the light theme's dialog colour exactly (#FAFAFA: Theme.cs, FloatingPanel).
@@ -38,9 +38,12 @@ im.paste(logo, (48, 26), logo)
 d = ImageDraw.Draw(im)
 ink, dim = (27, 39, 51), (92, 104, 118)
 d.text((154, 34), 'TarazedCad', font=bold(60), fill=ink)
-y = 138
+y = 130
 for line in ['CAD should be as easy to reach', 'as finding a star without a telescope', 'in the night sky.']:
     d.text((50, y), line, font=ital(29), fill=ink); y += 40
-d.text((50, y + 14), 'Free and easy 3D CAD. Open source. By Kyle Tucker.', font=reg(22), fill=dim)
+# Two grey lines: what it is and who made it, and that what one designs with it is one's own for any use (the author,
+# 20 Dec 2026: "need to state all designs can be used for their commercial use").
+d.text((50, y + 10), 'Free and easy 3D CAD. Open source. By Kyle Tucker.', font=reg(22), fill=dim)
+d.text((50, y + 40), 'Free for any use, commercial too: what you design is yours.', font=reg(22), fill=dim)
 im.save(OUT)
 print(im.size, x0)

@@ -51,7 +51,7 @@ public static class WelcomeAboutTests
         Assert.True(wb.WelcomeOpen, "wm.welcome opens it");
         var lines = wb.WelcomeLines();
         Assert.Equal("Free and easy 3D CAD.", lines[0]);
-        Assert.True(lines[1].Contains("Kyle Tucker") && lines[1].Contains("Free to use, open source"), lines[1]);
+        Assert.True(lines[1].Contains("Kyle Tucker") && lines[1].Contains("Free to use, commercial too; open source"), lines[1]);
         Assert.Equal(3, lines.Count, "the desktop adds no line of its own");
         // A host says one more line and that fingers are in use: both show.
         PlatformLimits.WelcomeLine = "It runs right here."; PlatformLimits.Touch = true;
@@ -334,11 +334,12 @@ public static class WelcomeAboutTests
         frame(null);
         Assert.True(wb.AboutOpen);
         var lines = wb.AboutLines();
-        Assert.Equal(4, lines.Count);
+        Assert.Equal(5, lines.Count);
         Assert.Equal("Free and easy 3D CAD.", lines[0]);
         Assert.True(lines[1].StartsWith("By Kyle Tucker"), lines[1]);
         Assert.True(lines[2].Contains("MIT"), lines[2]);
-        Assert.True(lines[3].StartsWith("Build:"), lines[3]);
+        Assert.True(lines[3].Contains("design is yours") && lines[3].Contains("commercial"), lines[3]);
+        Assert.True(lines[4].StartsWith("Build:"), lines[4]);
         Assert.False(lines.Any(l => l.Contains("Geometry engine") || l.Contains(".NET")), "no technical lines in the short text");
         Assert.False(wb.AboutDetailsShown, "the details are hidden until asked for");
         var b = wb.AboutDetailsButton;

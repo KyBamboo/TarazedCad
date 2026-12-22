@@ -122,13 +122,25 @@ public sealed class EvalBody
     public bool IsReference => Shape == null;
     public string DefaultName => SourceName ?? $"Body{Order}";
 
-    /// <summary>The body with a rigidly or affinely moved shape: the imported source mesh moves along.</summary>
-    public EvalBody WithShape(Shape shape, Mat4d moved) =>
-        new(Key, shape, ComponentId, CreatedBy, Order)
+    /// <summary>
+    /// The body with a rigidly or affinely moved shape: the imported source mesh moves along. After a rigid move the
+    /// drawn mesh moves along too, rather than the moved shape being tessellated afresh: a body turned and carried
+    /// away is the same shape, and its mesh is as close to it as before. That made dragging a Move's arrows slow on
+    /// an imported part with spline faces (the author's connector, J01011A2337, 21 Dec 2026: about 50 ms a step on
+    /// the desktop for its largest body alone, several times that in the browser), each step tessellating it again.
+    /// </summary>
+    public EvalBody WithShape(Shape shape, Mat4d moved)
+    {
+        var body = new EvalBody(Key, shape, ComponentId, CreatedBy, Order)
         {
             SourceColor = SourceColor, SourceName = SourceName, SourceMaterial = SourceMaterial, SourceMesh = SourceMesh?.Transformed(moved),
             SourceFaceColors = Moved(SourceFaceColors, moved), FacePaint = FacePaintMoved(moved),
         };
+        if (moved.IsRigid)
+            lock (_gate)
+                if (_mesh != null && Shape != null) { body._mesh = _mesh.Transformed(moved); body._meshOptions = _meshOptions; }
+        return body;
+    }
 
     public EvalBody WithShape(Shape shape) => new(Key, shape, ComponentId, CreatedBy, Order)
     { SourceColor = SourceColor, SourceName = SourceName, SourceMaterial = SourceMaterial, SourceMesh = SourceMesh, SourceFaceColors = SourceFaceColors, FacePaint = FacePaint };

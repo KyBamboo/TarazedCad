@@ -10,6 +10,8 @@ Tarazed is a star in the Eagle, beside Altair, bright enough to see with the nak
 
 Nothing to install and no account: the whole program runs in the page, and your designs stay on your computer.
 
+**Free for any use, commercial too.** What you design is yours: sell it, make it, share it.
+
 This repository is the compiled site. The source code is at
 [github.com/KyBamboo/TarazedCad](https://github.com/KyBamboo/TarazedCad).
 
@@ -86,3 +88,8 @@ build. **The source code is at [github.com/KyBamboo/TarazedCad](https://github.c
 ## Licence
 
 MIT. Copyright (c) 2026 Kyle Tucker. Contact: Tucker.Kyle@Live.com
+
+**Your designs are yours.** Everything you design with TarazedCad (parts, assemblies, drawings, renders, exported
+files) belongs to you, to use for anything, commercial work included: no licence, fee or credit is needed. The
+MIT licence of the program also allows commercial use. Files you bring in from others (a maker's STEP model, say)
+keep their own terms.

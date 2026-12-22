@@ -61,8 +61,10 @@ public static partial class WebHost
     internal static string Build(string sample)
     {
         var clock = Stopwatch.StartNew();
-        Addons();
+        // The samples first: loading the add-ons registers their commands, which makes the menus, and File > Open
+        // Sample lists what is in the samples folder at that moment (it was empty, and the list with it, until v192).
         PutSamples();
+        Addons();
         string file = Path.Combine(SamplesRoot, sample + ".apxs");
         if (!File.Exists(file)) throw new ArgumentException($"There is no sample called \"{sample}\".");
         string script = File.ReadAllText(file);

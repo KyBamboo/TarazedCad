@@ -645,6 +645,56 @@ public static class BlendSurveyTests
     }
 
     /// <summary>
+    /// The corners of two bores that overlap: a plate drilled twice, every edge rounded (147.4). At each end of the
+    /// straight ridge between the bores two rims and the ridge meet, three outside edges at a corner whose faces (the
+    /// plate's face and the two bores' walls) are not square to one another: 57 degrees between the walls at the
+    /// ridge. The corner is a piece of the ball that touches all three faces, three-sided, as a block's corner is
+    /// (TheThirdRoundOfACornerEndsOnTheBallInIt): rolled one after another, the ridge's round comes last and ends on
+    /// that ball. (Rolled as soon as the first rim's round had cut it back, the ridge's round ran out through the
+    /// plate's face across the second rim short of where the first rim's round comes to it, and the second rim's
+    /// round then found no way out: refused until v191.)
+    ///
+    /// Held to a figure worked out without the kernel. Every edge of the plate is an outside edge, so its rounds of
+    /// radius r are the plate opened by a ball of r: every ball of that size that fits in it. The balls' centres
+    /// fill the plate's outline eroded by r (the rectangle 2r smaller each way less the two discs grown by r) between
+    /// the levels r inside the faces, so each level of the rounded plate is that outline grown by the radius of the
+    /// ball's section there. Grown by p, a region with one hole has area A + L·p (Steiner's formula: the corners'
+    /// and the arcs' p² terms add up to the boundary's whole turning, once round the outside and once back round the
+    /// hole, nothing). So the volume is 2(h − r)(A + L·r) + 2(A·r + L·π r²/4), A and L the eroded outline's area and
+    /// boundary length. OpenCascade's body has the same volume to the four places it is recorded with (20474.2154).
+    /// </summary>
+    [Test]
+    public static void TheCornerOfTwoOverlappingBoresAndTheirRidgeIsAPieceOfTheBall()
+    {
+        const double r = 0.8, h = 10;
+        var (plate, _, name) = Case(147, 4);
+        var bores = plate.Faces.Select(f => f.Surface).OfType<CylinderSurface>().ToList();
+        Assert.Equal(2, bores.Count, name + ": two bores");
+        var (c1, r1) = (new Vec2d(bores[0].O.X, bores[0].O.Y), bores[0].A.Length);
+        var (c2, r2) = (new Vec2d(bores[1].O.X, bores[1].O.Y), bores[1].A.Length);
+        // The eroded outline: a 38.4 by 28.4 rectangle less the union of the discs grown by r.
+        double d = (c1 - c2).Length, g1 = r1 + r, g2 = r2 + r;
+        double a1 = Math.Acos((d * d + g1 * g1 - g2 * g2) / (2 * d * g1)), a2 = Math.Acos((d * d + g2 * g2 - g1 * g1) / (2 * d * g2));
+        double lens = g1 * g1 * (a1 - Math.Sin(2 * a1) / 2) + g2 * g2 * (a2 - Math.Sin(2 * a2) / 2);
+        double w = 40 - 2 * r, l = 30 - 2 * r;
+        double area = w * l - (Math.PI * (g1 * g1 + g2 * g2) - lens), length = 2 * (w + l) + g1 * (2 * Math.PI - 2 * a1) + g2 * (2 * Math.PI - 2 * a2);
+        double figure = 2 * (h - r) * (area + length * r) + 2 * (area * r + length * Math.PI * r * r / 4);
+        var made = Does(147, 4, true, figure);
+        Assert.RelNear(figure, K.Brep.MassProperties(made).Volume, 1e-9, name + ": the plate opened by the ball");
+        // The four corners at the ridges' ends: each a three-sided piece of a ball of the round's size whose centre
+        // is r inside the plate's face and r out from each bore's wall.
+        var corners = made.Faces.Where(f => f.Surface is SphereSurface && f.Loops.Sum(x => x.Coedges.Count) == 3).ToList();
+        Assert.Equal(4, corners.Count, name + ": three-sided pieces of a ball");
+        foreach (var corner in corners)
+        {
+            var ball = (SphereSurface)corner.Surface;
+            Assert.True(ball.TryRound(out double radius) && Math.Abs(radius - r) < 1e-9, "a ball of the round's size");
+            var o = new Vec2d(ball.O.X, ball.O.Y);
+            Assert.True(Math.Abs(Math.Abs(ball.O.Z) - (h - r)) < 1e-9 && Math.Abs((o - c1).Length - g1) < 1e-9 && Math.Abs((o - c2).Length - g2) < 1e-9, $"{name}: the ball touches the face and both bores, {ball.O}");
+        }
+    }
+
+    /// <summary>
     /// A round between two faces that meet at a sharp angle lies far out on them: a post with a hole cut through
     /// it near its side, the upright edge where the hole's wall comes out through the post's, 23 degrees between
     /// them. A ball of 0.8 touches each wall 4 mm from that edge. Where the round runs out through the flat end of
@@ -822,12 +872,13 @@ public static class BlendSurveyTests
         (body, edges, name) = Case(29, 4);
         said = Assert.Throws<KernelException>(() => k.Chamfer(Own(body), edges, 0.8));
         Assert.True(said.Message.Contains("its faces do not close into a body"), name + ": " + said.Message);
-        // And what OpenCascade makes soundly is still taken: a tapered oval with a ring-shaped groove cut in it,
-        // every edge (corners of three chamfers on curved faces, which the Tarazed kernel does not make at this
-        // size). (Until v115 this was the foot of a block on a frustum, in v115 the drilled block with a post cut
-        // out through the hole, in v116 the same with a cone cut out, and from then until v156 a drilled block
-        // with another block joined on, three of its edges: all of which the Tarazed kernel now chamfers itself.)
-        (body, edges, name) = Case(101, 4);
+        // And what OpenCascade makes soundly is still taken: a slot plate with a ball, every edge (corners of
+        // three chamfers where the face two of them share is the ball, which the Tarazed kernel does not make
+        // yet). (Until v115 this was the foot of a block on a frustum, in v115 the drilled block with a post cut
+        // out through the hole, in v116 the same with a cone cut out, from then until v156 a drilled block with
+        // another block joined on, three of its edges, and until v192 a tapered oval with a ring-shaped groove
+        // cut in it, every edge: all of which the Tarazed kernel now chamfers itself.)
+        (body, edges, name) = Case(70, 4);
         var made = k.Chamfer(Own(body), edges, 0.8);
         Assert.False(((HybridShape)made).IsNative, name + ": made by OpenCascade");
         Assert.True(k.MassProperties(made).Volume < K.Brep.MassProperties(body).Volume, name);

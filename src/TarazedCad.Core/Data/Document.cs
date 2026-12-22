@@ -167,6 +167,12 @@ public sealed class Document
         foreach (var e in f.Expressions())
             if (e.ParamName == null) e.ParamName = NextModelParamName();
         f.OnInserted(this);
+        // What is hidden as it goes in (Feature.HiddenWhenMade): a Join or Cut that chooses its own bodies leaves it alone.
+        if (f.HiddenWhenMade == null)
+        {
+            var hidden = Bodies.Values.Where(m => !m.Visible).Select(m => m.Key).Concat(Components.Where(c => !c.Visible).Select(c => c.Id)).ToList();
+            if (hidden.Count > 0) f.HiddenWhenMade = hidden;
+        }
         // A feature goes into its own lane: the design's features first, then each add-on workspace's (Flow).
         // Asked for a place outside its lane (the marker stands in another one), it takes the nearest end of its own.
         var (start, count) = LaneRange(f.Lane);

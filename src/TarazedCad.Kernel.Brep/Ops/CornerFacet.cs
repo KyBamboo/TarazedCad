@@ -81,10 +81,11 @@ internal static class CornerFacet
     /// <see cref="Foot"/> names, then any other that would also do (there is at most one: where the first cannot
     /// be built in its turn, see BrepKernel.Thirds). Empty where the corner gets the flat facet.
     /// </summary>
-    public static List<Edge> Feet(BrepShape body, Vertex corner, IReadOnlyList<Edge> edges, double size)
+    /// <param name="wide">Whether the side lines' crossings are looked for far out (<see cref="WideCrossing"/>): only by <see cref="BrepKernel"/>'s last way with such corners, so that what was made before stays as it was.</param>
+    public static List<Edge> Feet(BrepShape body, Vertex corner, IReadOnlyList<Edge> edges, double size, bool wide = false)
     {
         var feet = new List<Edge>();
-        if (Reaches(body, corner, edges, size) is not { } reach) return feet;
+        if (Reaches(body, corner, edges, size, wide) is not { } reach) return feet;
         var (far, at, points, uses) = reach;
         double scale = Math.Max(1, Bounds.Of(body).Diagonal);
         bool first = true;
@@ -235,7 +236,7 @@ internal static class CornerFacet
     /// corner edge i is crossed there by edge j's side line, at which place along it, and the crossing point
     /// itself; with each edge's two faces. Null where two side lines do not cross.
     /// </summary>
-    internal static (double[,] Far, double[,] At, Vec3d[,] Points, List<List<(Face F, Coedge C)>> Uses)? Reaches(BrepShape body, Vertex corner, IReadOnlyList<Edge> edges, double size)
+    internal static (double[,] Far, double[,] At, Vec3d[,] Points, List<List<(Face F, Coedge C)>> Uses)? Reaches(BrepShape body, Vertex corner, IReadOnlyList<Edge> edges, double size, bool wide = false)
     {
         double scale = Math.Max(1, Bounds.Of(body).Diagonal);
         var uses = edges.Select(e => Rolling.Between(body, e)).ToList();
@@ -249,7 +250,8 @@ internal static class CornerFacet
                 var shared = uses[i].Where(a => uses[j].Any(b => ReferenceEquals(a.F, b.F))).ToList();
                 if (shared.Count != 1) return null;
                 var face = shared[0].F;
-                if (Crossing(face, edges[i], shared[0].C, null, edges[j], uses[j].First(b => ReferenceEquals(b.F, face)).C, null, corner, size, scale) is not { } point) return null;
+                var other = uses[j].First(b => ReferenceEquals(b.F, face)).C;
+                if ((wide ? WideCrossing(face, edges[i], shared[0].C, edges[j], other, corner, size, scale) : Crossing(face, edges[i], shared[0].C, null, edges[j], other, null, corner, size, scale)) is not { } point) return null;
                 far[i, j] = Vec3d.Distance(edges[i].Curve!.At(point.T1), corner.P);
                 far[j, i] = Vec3d.Distance(edges[j].Curve!.At(point.T2), corner.P);
                 at[i, j] = point.T1; at[j, i] = point.T2;
@@ -348,11 +350,12 @@ internal static class CornerFacet
     /// meet at. Null where they do not cross between the corner and the edges' far ends.
     /// </summary>
     /// <param name="end1">Where the first edge will end, if it is one that is carried on from there by slope and bend (see <see cref="Side"/>).</param>
-    private static (Vec3d P, double T1, double T2)? Crossing(Face face, Edge e1, Coedge on1, double? end1, Edge e2, Coedge on2, double? end2, Vertex corner, double size, double scale)
+    /// <param name="from1">Where along the first edge to start looking (with <paramref name="from2"/> for the second): by default a chamfer's size from the corner along each.</param>
+    private static (Vec3d P, double T1, double T2)? Crossing(Face face, Edge e1, Coedge on1, double? end1, Edge e2, Coedge on2, double? end2, Vertex corner, double size, double scale, double? from1 = null, double? from2 = null)
     {
         var s = face.Surface;
         double Start(Edge e) => ReferenceEquals(e.V0, corner) ? e.T0 + size / Math.Max(e.Curve!.Deriv(e.T0).Length, 1e-12) : e.T1 - size / Math.Max(e.Curve!.Deriv(e.T1).Length, 1e-12);
-        double t1 = Math.Clamp(Start(e1), e1.T0, e1.T1), t2 = Math.Clamp(Start(e2), e2.T0, e2.T1);
+        double t1 = Math.Clamp(from1 ?? Start(e1), e1.T0, e1.T1), t2 = Math.Clamp(from2 ?? Start(e2), e2.T0, e2.T1);
         double h1 = 1e-6 * (e1.T1 - e1.T0), h2 = 1e-6 * (e2.T1 - e2.T0);
         for (int it = 0; it < 60; it++)
         {
@@ -372,6 +375,146 @@ internal static class CornerFacet
             if (t1 < e1.T0 || t1 > e1.T1 || t2 < e2.T0 || t2 > e2.T1) return null;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Where the side lines of two edges' chamfers cross on the face the two edges share, looked for further out
+    /// than <see cref="Crossing"/> looks: where they cross at a shallow angle a long way from the corner (one edge
+    /// leaving the corner close along the other), the search from a chamfer's size out does not come to it. Each
+    /// side line is followed out over the half of its edge next to the corner, the two places where they come
+    /// closest are taken, and the search starts from there. Null where they still do not cross.
+    /// </summary>
+    internal static (Vec3d P, double T1, double T2)? WideCrossing(Face face, Edge e1, Coedge on1, Edge e2, Coedge on2, Vertex corner, double size, double scale)
+    {
+        if (Crossing(face, e1, on1, null, e2, on2, null, corner, size, scale) is { } near) return near;
+        const int n = 160;
+        List<(double T, Vec3d P)> Line(Edge e, Coedge on)
+        {
+            var line = new List<(double, Vec3d)>();
+            double from = ReferenceEquals(e.V0, corner) ? e.T0 : e.T1, middle = 0.5 * (e.T0 + e.T1);
+            for (int i = 1; i <= n; i++)
+            {
+                double t = from + (middle - from) * i / n;
+                if (Side(face.Surface, e, on, t, null, corner, size, scale) is { } p) line.Add((t, p));
+            }
+            return line;
+        }
+        var one = Line(e1, on1);
+        var two = Line(e2, on2);
+        if (one.Count < 2 || two.Count < 2) return null;
+        // (The two pieces of the side lines that come closest: segment against segment.)
+        double best = double.MaxValue, s1 = 0, s2 = 0;
+        for (int i = 0; i + 1 < one.Count; i++)
+            for (int j = 0; j + 1 < two.Count; j++)
+            {
+                var (x, y) = Closest(one[i].P, one[i + 1].P, two[j].P, two[j + 1].P);
+                double d = Vec3d.Distance(one[i].P + (one[i + 1].P - one[i].P) * x, two[j].P + (two[j + 1].P - two[j].P) * y);
+                if (d < best) { best = d; s1 = one[i].T + (one[i + 1].T - one[i].T) * x; s2 = two[j].T + (two[j + 1].T - two[j].T) * y; }
+            }
+        return Crossing(face, e1, on1, null, e2, on2, null, corner, size, scale, s1, s2);
+    }
+
+    /// <summary>The places (each from 0 to 1) along segments p0-p1 and q0-q1 where they come closest.</summary>
+    private static (double S, double T) Closest(Vec3d p0, Vec3d p1, Vec3d q0, Vec3d q1)
+    {
+        Vec3d d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
+        double a = Vec3d.Dot(d1, d1), e = Vec3d.Dot(d2, d2), f = Vec3d.Dot(d2, r);
+        if (a <= 1e-30 && e <= 1e-30) return (0, 0);
+        double s, t;
+        if (a <= 1e-30) { s = 0; t = Math.Clamp(f / e, 0, 1); }
+        else
+        {
+            double c = Vec3d.Dot(d1, r);
+            if (e <= 1e-30) { t = 0; s = Math.Clamp(-c / a, 0, 1); }
+            else
+            {
+                double b = Vec3d.Dot(d1, d2), denom = a * e - b * b;
+                s = denom > 1e-30 ? Math.Clamp((b * f - c * e) / denom, 0, 1) : 0;
+                t = (b * s + f) / e;
+                if (t < 0) { t = 0; s = Math.Clamp(-c / a, 0, 1); }
+                else if (t > 1) { t = 1; s = Math.Clamp((b - c) / a, 0, 1); }
+            }
+        }
+        return (s, t);
+    }
+
+    /// <summary>
+    /// The four corners of the patch that joins the chamfers of edges a and b across the end of the third edge f's
+    /// chamfer (see <see cref="Patch"/>): Qa and Qb, where f's side lines cross a's and b's on the faces f shares
+    /// with each; A and B, the other ends of a's and b's cross-sections there, on the face a and b share. With
+    /// where along a and b those cross-sections are. The crossings are looked for far out (<see cref="WideCrossing"/>).
+    /// Null where any is not found.
+    /// </summary>
+    internal static (Vec3d A, Vec3d Qa, Vec3d Qb, Vec3d B, double Ta, double Tb)? PatchCorners(BrepShape body, Vertex corner, Edge f, Edge a, Edge b, double size)
+    {
+        double scale = Math.Max(1, Bounds.Of(body).Diagonal);
+        List<(Face F, Coedge C)> uf = Rolling.Between(body, f), ua = Rolling.Between(body, a), ub = Rolling.Between(body, b);
+        if (uf.Count != 2 || ua.Count != 2 || ub.Count != 2) return null;
+        (Face F, Coedge C1, Coedge C2)? Shared(List<(Face F, Coedge C)> one, List<(Face F, Coedge C)> two)
+        {
+            var both = one.Where(x => two.Any(y => ReferenceEquals(x.F, y.F))).ToList();
+            return both.Count == 1 ? (both[0].F, both[0].C, two.First(y => ReferenceEquals(y.F, both[0].F)).C) : null;
+        }
+        if (Shared(uf, ua) is not { } fa || Shared(uf, ub) is not { } fb || Shared(ua, ub) is not { } ab) return null;
+        if (WideCrossing(fa.F, f, fa.C1, a, fa.C2, corner, size, scale) is not { } qa) return null;
+        if (WideCrossing(fb.F, f, fb.C1, b, fb.C2, corner, size, scale) is not { } qb) return null;
+        if (Side(ab.F.Surface, a, ab.C1, qa.T2, null, corner, size, scale) is not { } endA) return null;
+        if (Side(ab.F.Surface, b, ab.C2, qb.T2, null, corner, size, scale) is not { } endB) return null;
+        return (endA, qa.P, qb.P, endB, qa.T2, qb.T2);
+    }
+
+    /// <summary>
+    /// The two long sides of the patch whose corners <see cref="PatchCorners"/> gives, each from the a side (x = 0) to
+    /// the b side (x = 1): on the face a and b share, from A to B, straight in that face's own measure; and on the
+    /// third edge f's chamfer, from Qa to Qb, straight in the chamfer's own measure (along f, and across from the
+    /// one side line to the other). The patch is the surface of straight lines between the two, from each point of
+    /// the one to the matching point of the other (the author's rule for the patch, v158: carried straight across).
+    /// Past x = 0 and x = 1 each goes on straight, by its slope there. Null where the shared face is a ball, which
+    /// has no measure of its own to be straight in.
+    /// </summary>
+    internal static (Func<double, Vec3d> OnShared, Func<double, Vec3d> OnThird)? PatchSides(BrepShape body, Vertex corner, Edge f, Edge a, Edge b, double size)
+    {
+        double scale = Math.Max(1, Bounds.Of(body).Diagonal);
+        List<(Face F, Coedge C)> uf = Rolling.Between(body, f), ua = Rolling.Between(body, a), ub = Rolling.Between(body, b);
+        if (uf.Count != 2 || ua.Count != 2 || ub.Count != 2) return null;
+        var shared = ua.FirstOrDefault(x => ub.Any(y => ReferenceEquals(x.F, y.F)));
+        var fa = uf.FirstOrDefault(x => ua.Any(y => ReferenceEquals(x.F, y.F)));
+        var fb = uf.FirstOrDefault(x => ub.Any(y => ReferenceEquals(x.F, y.F)));
+        if (shared.F == null || fa.F == null || fb.F == null || shared.F.Surface is SphereSurface) return null;
+        if (WideCrossing(fa.F, f, fa.C, a, ua.First(x => ReferenceEquals(x.F, fa.F)).C, corner, size, scale) is not { } qa) return null;
+        if (WideCrossing(fb.F, f, fb.C, b, ub.First(x => ReferenceEquals(x.F, fb.F)).C, corner, size, scale) is not { } qb) return null;
+        if (Side(shared.F.Surface, a, shared.C, qa.T2, null, corner, size, scale) is not { } pA) return null;
+        if (Side(shared.F.Surface, b, ub.First(x => ReferenceEquals(x.F, shared.F)).C, qb.T2, null, corner, size, scale) is not { } pB) return null;
+        var s = shared.F.Surface;
+        var none = new Vec2d(double.NaN, double.NaN);
+        var uvA = s.Inverse(pA, none);
+        var uvB = s.Inverse(pB, uvA);
+        if (s.UPeriod > 0) uvB = new Vec2d(uvB.X - s.UPeriod * Math.Round((uvB.X - uvA.X) / s.UPeriod), uvB.Y);
+        if (s.VPeriod > 0) uvB = new Vec2d(uvB.X, uvB.Y - s.VPeriod * Math.Round((uvB.Y - uvA.Y) / s.VPeriod));
+        if (Vec3d.Distance(s.At(uvA.X, uvA.Y), pA) > 1e-7 * scale || Vec3d.Distance(s.At(uvB.X, uvB.Y), pB) > 1e-7 * scale) return null;
+        Vec3d Shared(double x) => s.At(uvA.X + x * (uvB.X - uvA.X), uvA.Y + x * (uvB.Y - uvA.Y));
+        double tA = qa.T1, tB = qb.T1;
+        Vec3d? Third(double x)
+        {
+            double t = tA + x * (tB - tA);
+            if (Side(fa.F.Surface, f, fa.C, t, null, corner, size, scale) is not { } up || Side(fb.F.Surface, f, fb.C, t, null, corner, size, scale) is not { } down) return null;
+            return up * (1 - x) + down * x;
+        }
+        if (Third(0) is not { } t0 || Third(1) is not { } t1 || Vec3d.Distance(t0, qa.P) > 1e-7 * scale || Vec3d.Distance(t1, qb.P) > 1e-7 * scale) return null;
+        // (Past its ends each goes on by its own measure: the slab the patch is part of reaches a little past the
+        // two cross-sections, and a side carried on straight there would bend at a stroke at the patch's corners,
+        // which is where the third chamfer's end comes to. Only where the third edge's faces give out (it may end
+        // before the second's crossing is passed by that much) does its side go on straight.)
+        for (int k = 0; k <= 8; k++) if (Third(k / 8.0) == null) return null;
+        Vec3d Carried(double x)
+        {
+            if (Third(x) is { } p) return p;
+            const double h = 1e-4;
+            double end = x < 0 ? 0 : 1, back = x < 0 ? h : 1 - h;
+            Vec3d at = Third(end)!.Value, slope = (at - Third(back)!.Value) / (end - back);
+            return at + slope * (x - end);
+        }
+        return (Shared, Carried);
     }
 
     /// <summary>

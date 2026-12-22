@@ -198,6 +198,14 @@ internal static class Rolling
         public Vertex? NotClearAt;
     }
     [ThreadStatic] private static bool _onlyTheEnds;
+    /// <summary>
+    /// Whether a face at an open end that the round's end takes away whole, edge on edge, goes with it: the end's
+    /// curve over it lies along one of its own edges, from corner to corner (a wall cut square to the edge, which
+    /// is the chamfer's own cross-section: see BrepKernel.PatchedCorners). The round's face then takes that edge
+    /// for its side there, and the wall is gone; else it would be left as a face of no width. Set only by that
+    /// way, so that nothing made before is made another way.
+    /// </summary>
+    [ThreadStatic] internal static bool WallsTakenWhole;
 
     /// <summary>
     /// Whether a round of this radius along an edge's run, taken by itself on the body as it is, can end where
@@ -822,6 +830,8 @@ internal static class Rolling
         /// over in turn (<see cref="Over"/>), one ending where the next begins, on the edge between the two faces.
         /// </summary>
         public List<Edge> Across = new();
+        /// <summary>For each of those curves, whether it is a face's own edge running the other way (see WallsTakenWhole).</summary>
+        public List<bool> AcrossBackwards = new();
         public List<Face> Over = new();
         /// <summary>For each of those curves, a place on the round's surface about half way along it (across, along).</summary>
         public List<Vec2d> Middles = new();
@@ -3210,7 +3220,28 @@ internal static class Rolling
                 }
                 // (A piece of next to no length, where the end only just reaches round onto another face: not followed.)
                 if (!(t1 > t0)) throw NotYet("a round whose end only just reaches onto another face at the corner");
-                end.Across.Add(new Edge(curve, t0, t1, joints[piece], joints[piece + 1]));
+                // (Where the curve lies along an edge of the face from one of its corners to the other, and walls
+                // taken whole are asked for: that edge itself, see WallsTakenWhole.)
+                Edge? along = null;
+                if (WallsTakenWhole)
+                {
+                    Vertex j0 = joints[piece], j1 = joints[piece + 1];
+                    foreach (var c in through.Loops.SelectMany(l => l.Coedges))
+                    {
+                        var x = c.Edge;
+                        if (x.Curve == null || x.IsDegenerate || !((ReferenceEquals(x.V0, j0) && ReferenceEquals(x.V1, j1)) || (ReferenceEquals(x.V0, j1) && ReferenceEquals(x.V1, j0)))) continue;
+                        bool lies = true;
+                        for (int k = 1; k < 8 && lies; k++)
+                        {
+                            var q = curve.At(t0 + (t1 - t0) * k / 8.0);
+                            double tq = Math.Clamp(x.Curve.ParamOf(q, 0.5 * (x.T0 + x.T1)), x.T0, x.T1);
+                            lies = Vec3d.Distance(x.At(tq), q) <= 1e-6 * (1 + r);
+                        }
+                        if (lies) { along = x; break; }
+                    }
+                }
+                end.Across.Add(along ?? new Edge(curve, t0, t1, joints[piece], joints[piece + 1]));
+                end.AcrossBackwards.Add(along != null && !ReferenceEquals(along.V0, joints[piece]));
                 end.Over.Add(through);
                 end.Middles.Add(new Vec2d(0.5 * (u0 + u1), 0.5 * (head.V + tail.V)));
             }
@@ -3232,7 +3263,9 @@ internal static class Rolling
                 var end = i == 0 ? startEnd! : endEnd!;
                 // (Where the round narrows to a point both sides end at the body's own corner there.)
                 if (end.Fades) { cornersA[i] = cornersB[i] = end.Corner; continue; }
-                cornersA[i] = end.Across[0].V0; cornersB[i] = end.Across[^1].V1;
+                // (A face's own edge used for the end's curve may run the other way: see WallsTakenWhole.)
+                bool firstBack = end.AcrossBackwards.Count > 0 && end.AcrossBackwards[0], lastBack = end.AcrossBackwards.Count > 0 && end.AcrossBackwards[^1];
+                cornersA[i] = firstBack ? end.Across[0].V1 : end.Across[0].V0; cornersB[i] = lastBack ? end.Across[^1].V0 : end.Across[^1].V1;
                 continue;
             }
             cornersA[i] = new Vertex(At(bounds[i]).A); cornersB[i] = new Vertex(At(bounds[i]).B);
@@ -3340,7 +3373,8 @@ internal static class Rolling
                 var list = end.Across.Select((edge, n) =>
                 {
                     var middle = s.S.Inverse(edge.At(0.5 * (edge.T0 + edge.T1)), s.Own(end.Middles[n].X, end.Middles[n].Y));
-                    return new Coedge(edge, forward, PlaneSplit.Pcurve(s.S, edge.Curve!, edge.T0, edge.T1, middle));
+                    bool backwards = n < end.AcrossBackwards.Count && end.AcrossBackwards[n];
+                    return new Coedge(edge, forward != backwards, PlaneSplit.Pcurve(s.S, edge.Curve!, edge.T0, edge.T1, middle));
                 }).ToList();
                 if (!forward) list.Reverse();
                 return list;
@@ -3654,7 +3688,7 @@ internal static class Rolling
         }
         // A face at an open end: its edges there cut back or gone, and its stretch of the end curve in the gap that
         // leaves in its outline, run from the one cut-back edge's new end to the other's.
-        Face Capped(Face f)
+        Face? Capped(Face f)
         {
             var mine = new List<Edge>();
             foreach (var x in new[] { startEnd, endEnd })
@@ -3689,8 +3723,11 @@ internal static class Rolling
                     var middle = f.Surface.Inverse(edge.At(0.5 * (edge.T0 + edge.T1)), c.UvEnd);
                     list.Add(new Coedge(edge, ReferenceEquals(edge.V0, c.End), PlaneSplit.Pcurve(f.Surface, edge.Curve!, edge.T0, edge.T1, middle)));
                 }
+                // (A wall taken whole: what is left of its outline is one edge, there and back. See WallsTakenWhole.)
+                if (WallsTakenWhole && list.Count == 2 && ReferenceEquals(list[0].Edge, list[1].Edge)) continue;
                 loops.Add(new Loop(list));
             }
+            if (loops.Count == 0) return null;
             return new Face(f.Surface, f.Sense, loops);
         }
         // The flat end of a round that stops (see End.Stops): in the plane of the ball's last arc, with the arc, the
@@ -3739,7 +3776,7 @@ internal static class Rolling
         }
 
         var solids = shape.Solids.Select(solid => solid.Faces.Any(trimmed.ContainsKey)
-            ? new Solid(solid.Faces.Select(f => trimmed.TryGetValue(f, out var now) ? now : Capped(f)).Concat(faces))
+            ? new Solid(solid.Faces.Select(f => trimmed.TryGetValue(f, out var now) ? now : Capped(f)).Where(f => f != null).Select(f => f!).Concat(faces))
             : solid).ToList();
         var result = new BrepShape(k, solids);
         if (BrepKernel.Problem(result) is { } problem) throw new KernelException($"The {k.Name}'s round did not come out right ({problem})");

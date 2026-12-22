@@ -48,7 +48,8 @@ public static class MeshSolidTests
             // It can be modelled on: a second hole.
             var middle = s.Kernel.Bounds(shape).Center;
             string Mm(double v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + " mm";
-            Kernels.Ok(s.Call("feature.sphere", new Dictionary<string, object?> { ["diameter"] = "10 mm", ["operation"] = "Cut", ["center_x"] = Mm(middle.X + 12), ["center_y"] = Mm(middle.Y), ["center_z"] = Mm(middle.Z) }), s);
+            // (Chosen under Bodies: an inserted part is changed only when chosen, the author's ruling of 21 Dec 2026.)
+            Kernels.Ok(s.Call("feature.sphere", new Dictionary<string, object?> { ["diameter"] = "10 mm", ["operation"] = "Cut", ["center_x"] = Mm(middle.X + 12), ["center_y"] = Mm(middle.Y), ["center_z"] = Mm(middle.Z), ["target_bodies"] = s.State.Bodies.Select(b => b.Key).ToList() }), s);
             var cut = s.State.Bodies.Single().Shape!;
             Assert.True(s.Kernel.MassProperties(cut).Volume < volume - 1, $"{kernel}: cut again");
             if (kernel == "tarazed") Assert.True(cut is HybridShape { IsNative: true }, "cut again by the Tarazed kernel itself");

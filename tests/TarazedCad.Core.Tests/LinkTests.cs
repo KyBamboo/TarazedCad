@@ -238,14 +238,22 @@ public static class LinkTests
             Assert.True(shelf.Doc.FindFeature(link.Id) is LinkedModelFeature, "undo brings the link back");
             Kernels.Ok(shelf.Call("ed.redo"), shelf);
             Assert.True(shelf.Doc.FindFeature(link.Id) is ImportFeature, "redo breaks it again");
-            // Now it may be cut.
+            // Now it may be cut: chosen under Bodies, as an inserted part is (the author's ruling of 21 Dec 2026: "Step/STL
+            // parts I insert are changed only when picked, like linked models already are").
             Kernels.Ok(shelf.Call("sketch.create", new { Plane = "XY" }), shelf);
             Kernels.Ok(shelf.Call("sketch.rectangle", new { X1 = 5.0, Y1 = 5.0, X2 = 15.0, Y2 = 15.0 }), shelf);
             var sk = shelf.ActiveSketchId!;
             Kernels.Ok(shelf.Call("sketch.finish"), shelf);
+            var copy = shelf.State.Bodies.Where(b => b.Shape != null && b.CreatedBy == link.Id).Select(b => b.Key).ToList();
+            Assert.True(copy.Count > 0, "the copy's bodies");
             Kernels.Ok(shelf.Call("select.item", new { Kind = "Profile", Key = sk, Index = 0 }), shelf);
             Kernels.Ok(shelf.Call("feature.extrude", A(("distance", "10 mm"), ("operation", "Cut"))), shelf);
-            Assert.Equal(FeatureHealth.Ok, shelf.Doc.Features.Last().Health, shelf.Doc.Features.Last().HealthMessage);
+            var cut = (ExtrudeFeature)shelf.Doc.Features.Last();
+            Assert.True(cut.Health == FeatureHealth.Warning && cut.HealthMessage!.Contains("chosen under Bodies"), "not chosen, the copy is left alone: " + cut.HealthMessage);
+            Assert.RelNear(v, Kernels.Volume(shelf), 1e-9, "left alone");
+            cut.TargetBodies = copy;
+            shelf.Recompute();
+            Assert.Equal(FeatureHealth.Ok, cut.Health, cut.HealthMessage);
             Assert.True(Kernels.Volume(shelf) < v - 1, "cut");
         });
     }

@@ -151,6 +151,13 @@ public abstract class Feature
     /// <summary>Component that receives new bodies.</summary>
     public string ComponentId { get; set; } = "root";
     public string? Note { get; set; }
+    /// <summary>
+    /// What was hidden when the feature went into the timeline (body keys and component ids); null when nothing was.
+    /// A Join, Cut or Intersect with no bodies chosen leaves these alone (EvalContext.ApplyOperation; the author's
+    /// ruling of 21 Dec 2026: "If a body is non-visible join or cut bypasses the obj"). Taken once, so that showing or
+    /// hiding a body afterwards, to look inside, does not change what the feature made.
+    /// </summary>
+    public List<string>? HiddenWhenMade { get; set; }
 
     // Written by the evaluator after each run for the timeline display; not saved and not part of the cache key.
     [JsonIgnore] public FeatureHealth Health { get; set; } = FeatureHealth.Ok;

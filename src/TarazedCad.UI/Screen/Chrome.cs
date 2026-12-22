@@ -863,12 +863,17 @@ public sealed partial class Workbench
         Ui.P.TextIn(title, new Rect(r.X + 12, r.Y + 6, r.W - 24, 24), t.Text, HAlign.Left, FontSize.Normal);
     }
 
-    /// <summary>The About dialog's few lines: what it is, who made it, that it is free, which build this is.</summary>
+    /// <summary>
+    /// The About dialog's few lines: what it is, who made it, that it is free, that what one designs with it is one's
+    /// own for any use (the author, 20 Dec 2026: "need to state all designs can be used for their commercial use"),
+    /// which build this is.
+    /// </summary>
     internal IReadOnlyList<string> AboutLines() => new[]
     {
         "Free and easy 3D CAD.",
         $"By {AboutInfo.Author}" + (AboutInfo.Contact.Length > 0 ? $"  ·  {AboutInfo.Contact}" : ""),
         "Free and open source (MIT licence).",
+        "What you design is yours, for any use, commercial too.",
         $"Build: {AboutInfo.Build}",
     };
 
@@ -896,7 +901,7 @@ public sealed partial class Workbench
         // (The motto takes a line or two under the name's block, by the font; what follows stands that much lower.)
         float w = Math.Min(440, screen.W - 24);
         float m = Ui.P.TextWrapped(AboutInfo.Motto, new Rect(0, 0, w - 48, 1000), Ui.Theme.TextDim, FontSize.Small, draw: false) + 8;
-        float h = Math.Min((_aboutDetails ? 372 : 232) + m, screen.H - 24);
+        float h = Math.Min((_aboutDetails ? 392 : 252) + m, screen.H - 24);
         var r = new Rect(screen.CenterX - w / 2, screen.CenterY - h / 2, w, h);
         var prev = Ui.Layer; Ui.Layer = 90;
         ModalPanel(r, "About TarazedCad", opaque: true);
@@ -907,9 +912,10 @@ public sealed partial class Workbench
         Ui.P.TextWrapped(AboutInfo.Motto, new Rect(r.X + 24, r.Y + 106, r.W - 48, m), t.TextDim, FontSize.Small);
         Ui.P.TextIn(lines[1], new Rect(r.X + 24, r.Y + 112 + m, r.W - 48, 20), t.Text, HAlign.Left, FontSize.Small);
         Ui.P.TextIn(lines[2], new Rect(r.X + 24, r.Y + 132 + m, r.W - 48, 20), t.Text, HAlign.Left, FontSize.Small);
-        Ui.P.TextIn(lines[3], new Rect(r.X + 24, r.Y + 156 + m, r.W - 48, 20), t.TextDim, HAlign.Left, FontSize.Small);
+        Ui.P.TextIn(lines[3], new Rect(r.X + 24, r.Y + 152 + m, r.W - 48, 20), t.Text, HAlign.Left, FontSize.Small);
+        Ui.P.TextIn(lines[4], new Rect(r.X + 24, r.Y + 176 + m, r.W - 48, 20), t.TextDim, HAlign.Left, FontSize.Small);
         if (_aboutDetails)
-            Ui.P.TextWrapped(AboutDetailsText(), new Rect(r.X + 24, r.Y + 186 + m, r.W - 48, r.H - 186 - m - 52), t.TextDim, FontSize.Small);
+            Ui.P.TextWrapped(AboutDetailsText(), new Rect(r.X + 24, r.Y + 206 + m, r.W - 48, r.H - 206 - m - 52), t.TextDim, FontSize.Small);
         AboutDetailsButton = new Rect(r.X + 12, r.Bottom - 40, 88, 28);
         if (Ui.Button(AboutDetailsButton, _aboutDetails ? "Less" : "Details", idOverride: "about.details")) _aboutDetails = !_aboutDetails;
         if (Ui.Button(new Rect(r.Right - 100, r.Bottom - 40, 88, 28), "Close", style: ButtonStyle.Primary) || Ui.In.TakeKey("Escape")) _showAbout = false;
@@ -922,7 +928,7 @@ public sealed partial class Workbench
         var lines = new List<string>
         {
             "Free and easy 3D CAD.",
-            $"Made by {AboutInfo.Author}. Free to use, open source.",
+            $"Made by {AboutInfo.Author}. Free to use, commercial too; open source.",
             "Draw a sketch, pull it into a solid, and change any step later.",
         };
         if (PlatformLimits.WelcomeLine is { Length: > 0 } more) lines.Add(more);

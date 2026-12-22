@@ -802,8 +802,9 @@ public static class SessionTests
                 Kernels.Ok(s.Call("insert.file", new { FilePath = path }), s);
                 Assert.Equal(2, s.State.Bodies.Count);
                 Assert.RelNear(vol, Kernels.Volume(s), name == "mesh" ? 1e-3 : 1e-5);
-                // Imported bodies are editable: cut them.
-                Kernels.Ok(s.Call("feature.cylinder", new Dictionary<string, object?> { ["diameter"] = "4 mm", ["height"] = "50 mm", ["operation"] = "Cut", ["center_x"] = "15 mm", ["center_y"] = "10 mm" }), s);
+                // Imported bodies are editable: cut them, chosen under Bodies (an inserted part is changed only when
+                // chosen, the author's ruling of 21 Dec 2026).
+                Kernels.Ok(s.Call("feature.cylinder", new Dictionary<string, object?> { ["diameter"] = "4 mm", ["height"] = "50 mm", ["operation"] = "Cut", ["center_x"] = "15 mm", ["center_y"] = "10 mm", ["target_bodies"] = s.State.Bodies.Select(b => b.Key).ToList() }), s);
                 Assert.True(Kernels.Volume(s) < vol);
             }
             finally { File.Delete(path); }

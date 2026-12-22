@@ -425,12 +425,27 @@ public static class StepInTests
         }
 
         // Rounded corners and other faces that touch without crossing: put right while the file is good to about
-        // the kernel's own tolerance (a ten-millionth of the body's size); a coarser file's faces no longer touch,
-        // and that is said.
+        // the kernel's own tolerance (a ten-millionth of the body's size); a coarser file's faces no longer touch.
+        // An ordinary reading says so and declines it; the loose reading (on by default since v191, the author's
+        // ruling) builds it with the mark, and it is the plate.
         var plate = b.Extrude(new PlanarProfile(tilted, Profiles.Slot().Region), 2, 9);
         Same("slot plate, 7 decimals", ReadText(Rounded(Written("plate", plate), 7)), plate, 1e-5);
-        var coarse = ReadText(Rounded(Written("plate", plate), 3));
-        Assert.True(coarse.MeshOnly == 1 && Warnings(coarse).Contains("not where its faces meet"), "slot plate, 3 decimals: declined with the reason: " + Warnings(coarse));
+        string coarseText = Rounded(Written("plate", plate), 3);
+        bool was = StepIn.LooseSolids;
+        try
+        {
+            StepIn.LooseSolids = false;
+            var coarse = ReadText(coarseText);
+            Assert.True(coarse.MeshOnly == 1 && Warnings(coarse).Contains("not where its faces meet"), "slot plate, 3 decimals, an ordinary reading: declined with the reason: " + Warnings(coarse));
+            StepIn.LooseSolids = true;
+            var loose = ReadText(coarseText);
+            Assert.True(loose.Exact == 1 && loose.MeshOnly == 0, "slot plate, 3 decimals, read loosely: built: " + Warnings(loose));
+            foreach (var body in loose.Bodies) K.Check(body.Shape!, "slot plate, 3 decimals, read loosely");
+            Assert.True(loose.Bodies.All(x => x.Note != null && x.Note.StartsWith("built loosely: ", StringComparison.Ordinal)), "slot plate, 3 decimals, read loosely: marked");
+            Assert.RelNear(b.MassProperties(plate).Volume, loose.Volume, 1e-3, "slot plate, 3 decimals, read loosely: volume");
+            Assert.Equal(b.FaceCount(plate), loose.Faces, "slot plate, 3 decimals, read loosely: faces");
+        }
+        finally { StepIn.LooseSolids = was; }
     }
 
     /// <summary>
@@ -514,7 +529,7 @@ public static class StepInTests
     /// saying how loose it is and how sure its volume is.
     /// </summary>
     [Test]
-    public static void ASolidWhoseFacesMissByATenthIsBuiltLooselyOnlyWhenAskedAndSaysSo()
+    public static void ASolidWhoseFacesMissByATenthIsBuiltLooselyByDefaultAndSaysSo()
     {
         var b = K.Brep;
         var plate = BlendCases.Plate;
@@ -525,6 +540,9 @@ public static class StepInTests
         lines[at[origin]] = Regex.Replace(lines[at[origin]], @"'',\(([^,]+),", m => "'',(" + (double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 0.08).ToString("R", CultureInfo.InvariantCulture) + ",");
         string text = string.Join("\n", lines);
         bool was = StepIn.LooseSolids;
+        // The author's ruling (v191): read loosely unless the environment says TARAZEDCAD_STEP_LOOSE=0.
+        if (Environment.GetEnvironmentVariable("TARAZEDCAD_STEP_LOOSE") != "0")
+            Assert.True(was, "a solid declined only for its gaps is read loosely by default");
         try
         {
             StepIn.LooseSolids = false;

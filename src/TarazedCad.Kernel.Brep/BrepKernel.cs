@@ -42,6 +42,52 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     public Shape Sphere(Vec3d center, double radius) => New(new[] { Primitives.Sphere(center, radius) });
     public Shape Torus(Frame3d frame, double majorRadius, double minorRadius) => New(new[] { Primitives.Torus(frame, majorRadius, minorRadius) });
 
+    /// <summary>
+    /// A solid bounded by one smooth bicubic B-spline face and a flat one: the spline face closes round on itself
+    /// along u (its first and last rows of control points the same) and comes to a point at the end of v (its last
+    /// row of control points that one point); its edge at the start of v lies in a plane, and the flat face fills it.
+    /// The hollow of an oval dome's wall, fitted to the true offset of its outside (DomeCavity in the dome feature),
+    /// is such a solid: handed over as the kernel's own surface, it is taken out of the dome where moving the curved
+    /// face in is refused (within a tenth of its bend). Knots are full knot vectors, both clamped.
+    /// </summary>
+    public Shape CappedSpline(Vec3d[,] poles, double[] uKnots, double[] vKnots)
+    {
+        int mu = poles.GetLength(0), mv = poles.GetLength(1);
+        if (mu < 4 || mv < 4 || uKnots.Length != mu + 4 || vKnots.Length != mv + 4) throw new KernelException("A capped spline needs a bicubic net, four rows at least each way.");
+        var surface = new BSplineSurface(3, 3, uKnots, vKnots, poles);
+        if (!surface.UClosed) throw new KernelException("A capped spline closes round on itself along u.");
+        var box = Box3d.Empty;
+        foreach (var p in poles) box.Add(p);
+        double size = Math.Max(1e-9, box.Diagonal);
+        var tip = poles[0, mv - 1];
+        for (int i = 0; i < mu; i++)
+            if (Vec3d.Distance(poles[i, mv - 1], tip) > 1e-12 * size) throw new KernelException("A capped spline comes to one point at the end of v.");
+        var row = Enumerable.Range(0, mu).Select(i => poles[i, 0]).ToArray();
+        var column = Enumerable.Range(0, mv).Select(j => poles[0, j]).ToArray();
+        double u0 = uKnots[0], u1 = uKnots[^1], v0 = vKnots[0], v1 = vKnots[^1];
+        // The base edge (v at its start, closed, along u) and the seam (u at its start, from the base up to the point):
+        // a clamped surface's first row and first column of control points are those curves' own.
+        var foot = new Vertex(row[0]);
+        var top = new Vertex(tip);
+        var rim = new Edge(new BSpline3(3, uKnots, row), u0, u1, foot, foot);
+        var seam = new Edge(new BSpline3(3, vKnots, column), v0, v1, foot, top);
+        // Its natural side faces out of the solid: along u round the axis, along v up to the point, the normal out.
+        var wall = Make.Rect(surface, true, u0, u1, v0, v1, rim, seam, null, seam, topPoint: top);
+        // The flat face: the plane of the rim, facing away from the point.
+        var middle = row.Take(mu - 1).Aggregate(Vec3d.Zero, (acc, x) => acc + x) * (1.0 / (mu - 1));
+        var normal = Vec3d.Zero;
+        for (int i = 0; i + 1 < mu; i++) normal += Vec3d.Cross(row[i] - middle, row[i + 1] - middle);
+        if (!(normal.Length > 0)) throw new KernelException("A capped spline's base edge does not enclose a flat face.");
+        if (Vec3d.Dot(normal, tip - middle) > 0) normal = -normal;
+        normal = normal.Normalized();
+        if (row.Any(x => Math.Abs(Vec3d.Dot(x - middle, normal)) > 1e-9 * size)) throw new KernelException("A capped spline's base edge is not flat.");
+        var plane = Make.Plane(middle, normal, row[0] - middle);
+        var floor = Make.Planar(plane, true, new[] { new[] { (rim, true) } });
+        var made = New(new[] { new Solid(new[] { wall, floor }) });
+        if (Problem(made) is { } problem) throw new KernelException("A capped spline did not come out sound: " + problem);
+        return made;
+    }
+
     // ---- sketch-based features ----
     public Shape Extrude(PlanarProfile profile, double start, double end, double taperAngle = 0)
     {
@@ -495,7 +541,15 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     /// body's faces, the second along the other (OpenCascade's rule, and the mesh kernel's). Along a run of edges
     /// that carry on as each other the chamfer keeps its sides from the edge picked first.
     /// </summary>
-    public Shape Chamfer(Shape shape, IReadOnlyList<int> edges, double distance, double? distance2 = null) => Blended(shape, edges, distance, false, distance2);
+    public Shape Chamfer(Shape shape, IReadOnlyList<int> edges, double distance, double? distance2 = null)
+    {
+        try { return Blended(shape, edges, distance, false, distance2); }
+        // Last of all, where every way has said no: corners whose patch is made by cutting the corner back to it
+        // first (see PatchedCorners). Tried only here, so that nothing made before is made another way.
+        // (Only for the refusal it answers: a chamfer that does not run out through the face at the end of its
+        // edge, which is where the third edge's chamfer at such a corner stops.)
+        catch (KernelException e) when (distance2 == null && distance > 0 && e.Message.Contains("does not run out through the face at the end of the edge") && shape is BrepShape body && PatchedCorners(body, edges, distance) is { } patched) { return patched; }
+    }
 
     /// <summary>
     /// Whether an edge has a corner along it that a round or chamfer could take off: it lies between two different
@@ -1754,6 +1808,223 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     }
 
     /// <summary>
+    /// A chamfer on all three edges of corners where two of the chamfers are joined across the third by the
+    /// four-sided patch, made where every other way has said no (tried last, from <see cref="Chamfer"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The other ways make that patch by doing the third edge first: its chamfer runs out through the face
+    /// across the end of the edge, and the other two are rolled as one run across its foot there (OverFeet). That
+    /// face may wrap round the corner so that the chamfer never comes out through it: a ring on the side of a
+    /// tapered oval, crossing the oval's ridge at 30 degrees, a ball in a hole at the foot of the hole's rim. The
+    /// chamfer's far side runs on along its own face beside the ring and never into it.
+    /// </para>
+    /// <para>
+    /// The patch itself does not need that. Its four corners are where the third edge's side lines cross the
+    /// other two's (Qa, Qb) and the other ends of those two chamfers' cross-sections there (A, B), on the face
+    /// those two share; it is the surface of straight lines from A-Qa to B-Qb (CornerFacet.Patch). So the corner
+    /// is cut back to that surface first (or, where its edges are inside ones, filled up to it), between the two
+    /// cross-sections' planes. Each of the two edges then ends on its cross-section, which its chamfer takes away
+    /// exactly; the third edge ends on the patch's surface, and its chamfer meets the patch in the curve where
+    /// the two cross. The three chamfers are then made the usual way, with nothing at the corner left to them.
+    /// </para>
+    /// <para>
+    /// Which edge is the third: where two edges are bent one way and one the other, the odd one; where all three
+    /// are bent one way, the one CornerFacet.Foot names, its side lines' crossings looked for far out; and where
+    /// two of the side lines never meet, the third edge, the one not on that face (the author's ruling of
+    /// 2026-12-20). A corner that is to have a flat facet is not made this way.
+    /// </para>
+    /// </remarks>
+    internal BrepShape? PatchedCorners(BrepShape body, IReadOnlyList<int> edges, double size)
+    {
+        try
+        {
+            double scale = Math.Max(1, Brep.Bounds.Of(body).Diagonal), near = 1e-7 * (1 + Brep.Bounds.Of(body).Diagonal);
+            var all = body.Edges();
+            var picked = edges.Distinct().Where(i => i >= 0 && i < all.Count).Select(i => all[i]).Where(e => HasCorner(body, e)).ToList();
+            bool Picked(Edge x) => picked.Any(p => ReferenceEquals(p, x));
+            // The corners: three picked edges on three faces, one face at least curved; the third edge, the two
+            // others, and whether those two are outside edges.
+            var corners = new List<(Vertex V, Edge F, Edge A, Edge B, bool Outside)>();
+            foreach (var (v, here) in Meeting(body))
+            {
+                if (here.Count != 3 || !here.All(Picked)) continue;
+                var uses = here.Select(x => Rolling.Between(body, x)).ToList();
+                var faces = uses.SelectMany(u => u).Select(u => u.F).Distinct<Face>(ReferenceEqualityComparer.Instance).ToList();
+                if (faces.Count != 3 || faces.All(x => x.Surface is PlaneSurface)) continue;
+                var outside = new List<bool>();
+                try { for (int i = 0; i < 3; i++) outside.Add(Blend.Corner(here[i], uses[i], ReferenceEquals(here[i].V0, v) ? here[i].T0 : here[i].T1).Convex); }
+                catch (KernelException) { continue; }
+                int outer = outside.Count(o => o);
+                Edge? f = null;
+                if (outer == 1 || outer == 2) f = here[outside.IndexOf(outer == 1)];
+                else if (CornerFacet.Feet(body, v, here, size, true) is { Count: > 0 } feet) f = feet[0];
+                else
+                {
+                    // (The author's ruling: where the side lines of two of the edges never meet on the face they
+                    // share, the third edge is the one the patch is across.)
+                    var apart = new List<int>();
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int j = (i + 1) % 3, k = (i + 2) % 3;
+                        var face = uses[j].Select(u => u.F).FirstOrDefault(x => uses[k].Any(u => ReferenceEquals(u.F, x)));
+                        if (face == null) { apart.Clear(); break; }
+                        if (CornerFacet.WideCrossing(face, here[j], uses[j].First(u => ReferenceEquals(u.F, face)).C, here[k], uses[k].First(u => ReferenceEquals(u.F, face)).C, v, size, scale) == null) apart.Add(i);
+                    }
+                    if (apart.Count == 1) f = here[apart[0]];
+                }
+                // (A corner that is to have a flat facet is not made this way.)
+                if (f == null) continue;
+                var two = here.Where(x => !ReferenceEquals(x, f)).ToList();
+                corners.Add((v, f, two[0], two[1], outside[here.IndexOf(two[0])]));
+            }
+            if (corners.Count == 0) return null;
+            var now = body;
+            var patches = new List<(Surface Patch, List<Surface> Walls)>();
+            foreach (var (v, f, a, b, likesOut) in corners)
+            {
+                if (CornerFacet.PatchCorners(body, v, f, a, b, size) is not { } corner) return null;
+                var (pA, pQa, pQb, pB, ta, tb) = corner;
+                // The patch's surface: straight lines from its side on the face a and b share to its side on f's
+                // chamfer (CornerFacet.PatchSides). x runs from a's side to b's, y from the shared face to f's chamfer.
+                if (CornerFacet.PatchSides(body, v, f, a, b, size) is not { } sides) return null;
+                Vec3d Patch(double x, double y) => sides.OnShared(x) * (1 - y) + sides.OnThird(x) * y;
+                Vec3d Across(double x, double y) { const double h = 1e-5; return (Patch(x + h, y) - Patch(x - h, y)) / (2 * h); }
+                Vec3d Up(double x, double y) => Vec3d.Cross(Across(x, y), sides.OnThird(x) - sides.OnShared(x));
+                // Where the piece ends along a and b: in the cross-sections' planes, square to the edges there, each
+                // with its normal away from the corner. Each edge's chamfer takes that wall away whole, edge on edge
+                // (see Rolling.WallsTakenWhole).
+                Vec3d pa = a.Curve!.At(ta), pb = b.Curve!.At(tb), awayA = a.Curve.Deriv(ta).Normalized(), awayB = b.Curve.Deriv(tb).Normalized();
+                if (Vec3d.Dot(awayA, v.P - pa) > 0) awayA = -awayA;
+                if (Vec3d.Dot(awayB, v.P - pb) > 0) awayB = -awayB;
+                // The side of the patch the piece is on: the side the two edges' points there are on (where they
+                // are outside edges the piece is cut away with them; where inside ones, filled in over them).
+                var natural = Up(0.5, 0.5).Normalized();
+                int sideOf = Vec3d.Dot(natural, (pa - pA) + (pb - pB)) < 0 ? -1 : 1;
+                if (Vec3d.Dot(Up(0, 0.5), pa - pA) * sideOf <= 0 || Vec3d.Dot(Up(1, 0.5), pb - pB) * sideOf <= 0) return null;
+                var up = natural * sideOf;
+                double reach = new[] { pA, pQa, pQb, pB }.Max(q => Vec3d.Distance(q, v.P)), half = 4 * reach + 4 * size;
+                Shape Beyond(Vec3d at, Vec3d n)
+                {
+                    var x = Vec3d.Cross(n, Math.Abs(n.Z) < 0.9 ? Vec3d.UnitZ : Vec3d.UnitX).Normalized(); var y = Vec3d.Cross(n, x);
+                    return Box(new Frame3d(at - (x + y) * (4 * half), x, y), 8 * half, 8 * half, 8 * half);
+                }
+                // The piece: what lies between the patch's surface and a slab's top over it (on the piece's side),
+                // between the two cross-sections, and in the body (cut) or out of it (filled). The slab reaches past
+                // the patch's four sides, by less where it is tried again: where it has to reach far it may meet
+                // other skin, and a patch that twists turns its back on the slab's height when carried far.
+                BrepShape? piece = null;
+                foreach (var (y0, y1, tall, spread) in new[] { (-0.5, 2.0, 1.0, 1.5), (-1.0, 3.0, 1.0, 1.5), (-0.5, 2.0, 2.0, 1.5), (-0.25, 1.5, 1.0, 1.5), (-0.25, 1.5, 0.5, 0.5), (-0.1, 1.25, 0.5, 0.25) })
+                {
+                    double h = tall * reach + size, wide = Math.Clamp(spread * size / Math.Min(Vec3d.Distance(pA, pB), Vec3d.Distance(pQa, pQb)), 0.05, 1.0);
+                    bool folds = false;
+                    for (int i = 0; i <= 8 && !folds; i++)
+                        for (int j = 0; j <= 8 && !folds; j++)
+                            folds = Vec3d.Dot(Up(-wide + (1 + 2 * wide) * i / 8.0, y0 + (y1 - y0) * j / 8.0).Normalized(), natural) < 0.02;
+                    if (folds) continue;
+                    // (Each long side of the slab's foot, followed by a spline, from x = -wide to 1 + wide.)
+                    double X(double at) => -wide + at * (1 + 2 * wide);
+                    BSpline3 Along(double y)
+                    {
+                        const double step = 1e-6;
+                        return Followed.Spline(q => Patch(X(q), y), q => (Patch(X(q + step), y) - Patch(X(q - step), y)) / (2 * step), null, 0, 1,
+                            Array.Empty<double>(), 1e-9 * scale, () => new KernelException("The patch's side could not be followed closely enough."));
+                    }
+                    if (Slab(Along(y0), Along(y1), up * h) is not { } slab) continue;
+                    var cutter = S(Boolean(BooleanOp.Subtract, New(new[] { slab }), new[] { Beyond(pa, awayA), Beyond(pb, awayB) }));
+                    var got = S(likesOut ? Boolean(BooleanOp.Intersect, now, new[] { (Shape)cutter }) : Boolean(BooleanOp.Subtract, cutter, new[] { (Shape)now }));
+                    // Of the slab only the patch's surface may be left on the piece: the rest of it lies outside the
+                    // body (cut) or in it (filled), and the planes of the two cross-sections are its sides. It is
+                    // one solid, and has the corner.
+                    var bottom = slab.Faces[0].Surface;
+                    var own = new HashSet<Surface>(now.Faces.Select(x => x.Surface), ReferenceEqualityComparer.Instance);
+                    bool Plane(Face x, Vec3d at, Vec3d n) => x.Surface is PlaneSurface && x.Loops.SelectMany(l => l.Coedges).All(c => Math.Abs(Vec3d.Dot(c.Start.P - at, n)) <= 1e3 * near);
+                    bool stray = got.Faces.Any(x => !own.Contains(x.Surface) && !ReferenceEquals(x.Surface, bottom) && !Plane(x, pa, awayA) && !Plane(x, pb, awayB));
+                    bool hasCorner = got.Faces.SelectMany(x => x.Loops).SelectMany(l => l.Coedges).Any(c => Vec3d.Distance(c.Start.P, v.P) <= 1e3 * near);
+                    if (got.Solids.Count != 1 || stray || !hasCorner || got.Faces.Count(x => ReferenceEquals(x.Surface, bottom)) != 1) continue;
+                    piece = got;
+                    patches.Add((bottom, got.Faces.Where(x => x.Surface is PlaneSurface && !own.Contains(x.Surface)).Select(x => x.Surface).ToList()));
+                    break;
+                }
+                if (piece == null) return null;
+                double before = Brep.MassProps.Compute(now).Volume, its = Brep.MassProps.Compute(piece).Volume;
+                now = S(Boolean(likesOut ? BooleanOp.Subtract : BooleanOp.Union, now, new[] { (Shape)piece }));
+                double after = Brep.MassProps.Compute(now).Volume;
+                if (now.Solids.Count != 1 || !(its > 0) || Math.Abs((likesOut ? before - after : after - before) - its) > 1e-9 * (before + its)) return null;
+            }
+            // Then everything that was picked, as what is left of it, with each wall taken whole.
+            var left = now.Edges();
+            var numbers = Enumerable.Range(0, left.Count).Where(i => left[i].Curve != null && !left[i].IsDegenerate && picked.Any(old => LiesAlong(left[i], old, near))).ToList();
+            bool was = Rolling.WallsTakenWhole;
+            Rolling.WallsTakenWhole = true;
+            BrepShape made;
+            try { made = S(Blended(now, numbers, size, false, null)); }
+            finally { Rolling.WallsTakenWhole = was; }
+            // Of each piece: the patch and nothing else, with its four sides; the cross-sections taken away.
+            foreach (var (patch, walls) in patches)
+            {
+                var kept = made.Faces.Where(x => ReferenceEquals(x.Surface, patch)).ToList();
+                if (kept.Count != 1 || kept[0].Loops.Count != 1 || kept[0].Loops[0].Coedges.Count != 4) return null;
+                if (made.Faces.Any(x => walls.Any(w => ReferenceEquals(w, x.Surface)))) return null;
+            }
+            return made;
+        }
+        catch (KernelException) { return null; }
+    }
+
+    /// <summary>
+    /// A solid of six faces: the surface of straight lines from each point of curve low to the matching point of
+    /// curve high (both from 0 to 1), the same moved by up, the two between each curve and its moved copy, and
+    /// the two flat ends. Null where it does not come out sound.
+    /// </summary>
+    private Solid? Slab(BSpline3 low, BSpline3 high, Vec3d up)
+    {
+        var shift = Mat4d.Translate(up);
+        var lowUp = (BSpline3)low.Transformed(shift);
+        var highUp = (BSpline3)high.Transformed(shift);
+        Vertex L0 = new(low.At(0)), L1 = new(low.At(1)), H0 = new(high.At(0)), H1 = new(high.At(1));
+        Vertex M0 = new(lowUp.At(0)), M1 = new(lowUp.At(1)), N0 = new(highUp.At(0)), N1 = new(highUp.At(1));
+        Edge Curved(Curve3 c, Vertex from, Vertex to) => new(c, 0, 1, from, to);
+        Edge eLow = Curved(low, L0, L1), eHigh = Curved(high, H0, H1), eLowUp = Curved(lowUp, M0, M1), eHighUp = Curved(highUp, N0, N1);
+        var made = new Dictionary<(Vertex, Vertex), Edge>();
+        Edge E(Vertex from, Vertex to) => made.TryGetValue((from, to), out var e) ? e : made[(from, to)] = Make.Line(from, to);
+        Vec3d along = (low.At(1) - low.At(0)) + (high.At(1) - high.At(0)), across = (low.At(0) + low.At(1)) - (high.At(0) + high.At(1));
+        // A face of straight lines from each point of one edge to the matching point of the other, facing the given way.
+        Face Ruled(Edge one, Edge two, Edge left, Edge right, Vec3d outward)
+        {
+            var surface = new LoftSurface(new Curve3[] { one.Curve!, two.Curve! }, new[] { 0.0, 0.0 }, new[] { 1.0, 1.0 }, new[] { 0.0, 1.0 }, 1);
+            return Make.Rect(surface, Vec3d.Dot(surface.Normal(0.5, 0.5), outward) > 0, 0, 1, 0, 1, one, right, two, left);
+        }
+        // A flat end through four corners, facing the given way.
+        Face? Flat(Vec3d outward, params Vertex[] round)
+        {
+            var middle = round.Aggregate(Vec3d.Zero, (acc, x) => acc + x.P) * (1.0 / round.Length);
+            var n = Vec3d.Zero;
+            for (int i = 0; i < round.Length; i++) n += Vec3d.Cross(round[i].P - middle, round[(i + 1) % round.Length].P - middle);
+            if (!(n.Length > 0)) return null;
+            if (Vec3d.Dot(n, outward) < 0) n = -n;
+            n = n.Normalized();
+            if (round.Any(x => Math.Abs(Vec3d.Dot(n, x.P - middle)) > 1e-9 * (1 + (x.P - middle).Length))) return null;
+            var loop = Enumerable.Range(0, round.Length).Select(i =>
+            {
+                Vertex from = round[i], to = round[(i + 1) % round.Length];
+                return made.TryGetValue((from, to), out var e) ? (e, true) : made.TryGetValue((to, from), out e) ? (e, false) : (made[(from, to)] = Make.Line(from, to), true);
+            });
+            return Make.Planar(Make.Plane(round[0].P, n, round[1].P - round[0].P), true, new[] { loop });
+        }
+        var faces = new List<Face?>
+        {
+            Ruled(eLow, eHigh, E(L0, H0), E(L1, H1), -up), Ruled(eLowUp, eHighUp, E(M0, N0), E(M1, N1), up),
+            Ruled(eLow, eLowUp, E(L0, M0), E(L1, M1), across), Ruled(eHigh, eHighUp, E(H0, N0), E(H1, N1), -across),
+            Flat(-along, L0, H0, N0, M0), Flat(along, L1, H1, N1, M1),
+        };
+        if (faces.Any(x => x == null)) return null;
+        var solid = new Solid(faces.Select(x => x!).ToArray());
+        var problem = Problem(New(new[] { solid }));
+        return problem == null ? solid : null;
+    }
+
+    /// <summary>
     /// A four-sided face on a fitted surface of straight lines, put on the plane or the cone it is a piece of:
     /// the same edges, their traces drawn anew. Null where it is a piece of neither.
     /// </summary>
@@ -2303,7 +2574,10 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     /// <param name="anyWall">Whether a straight edge may end on a round cone, a ball or a ring that goes on behind the corner (see Blend.Run): when called from <see cref="OverFeet"/>.</param>
     /// <param name="faceted">Whether the corners where three chamfers meet have been given their facets already (see <see cref="Facetted"/>): when called from there.</param>
     /// <param name="joins">With <paramref name="faceted"/>: the corners that are to have a patch instead, as settled before the facets were cut (see <see cref="Thirds"/>).</param>
-    private Shape Blended(Shape shape, IReadOnlyList<int> edges, double size, bool round, double? size2, bool twoGoes = true, bool anyWall = false, bool faceted = false, IReadOnlyList<(Vec3d At, Edge Foot)>? joins = null)
+    /// <summary>Marks a refusal of the rolled rounds in which a straight edge cut back by a round before it was rolled at once (see Blended's InTurn).</summary>
+    private const string CutLinesFirst = "TarazedCad.CutLinesFirst";
+
+    private Shape Blended(Shape shape, IReadOnlyList<int> edges, double size, bool round, double? size2, bool twoGoes = true, bool anyWall = false, bool faceted = false, IReadOnlyList<(Vec3d At, Edge Foot)>? joins = null, bool linesLast = false)
     {
         try
         {
@@ -2340,7 +2614,7 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
             bool Known(Edge x) => original.Contains(x);
             // (The edges picked, each as what is left of it by now: a rolled round turns a corner from one picked
             // edge to the next, see Rolling.Turn.)
-            var shorter = new Dictionary<Edge, Edge>(ReferenceEqualityComparer.Instance);
+            Dictionary<Edge, Edge> shorter = new(ReferenceEqualityComparer.Instance);
             Edge Now(Edge e) { while (shorter.TryGetValue(e, out var next)) e = next; return e; }
             bool Asked(Edge x) => picked.Any(p => ReferenceEquals(Now(p), x));
             if (picked.Count != edges.Distinct().Count()) return Blend.Run(this, body, edges, size, round, size2, anyWall: anyWall);
@@ -2428,51 +2702,79 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
                 var lowest = body.Faces.FirstOrDefault(f => f.Loops.Any(l => l.Coedges.Any(c => ReferenceEquals(c.Edge, now))));
                 return lowest == null || !firstOn.TryGetValue(was, out var first) || ReferenceEquals(lowest.Surface, first) ? (size, d2) : (d2, size);
             }
-            var rest = new List<Edge>();
-            var rolled = new HashSet<Edge>();
-            // (shorter: edges that a rolled round cut back at a corner, each with the shorter edge now in its place.)
-            // In two goes. First the runs that turn no corner: a curved edge, an arc that ends at sharp corners. Then
-            // the runs that do turn corners (round the mouth of a pocket), which often come up against the first
-            // kind at their own ends and cross them there (a straight round crossing a ring that is already made
-            // is the order that is worked out).
-            foreach (bool turning in new[] { false, true })
-                foreach (var e in picked)
+            bool cutLines = false;
+            BrepShape InTurn(bool linesLast)
+            {
+                var rest = new List<Edge>();
+                var rolled = new HashSet<Edge>();
+                // (shorter: edges that a rolled round cut back at a corner, each with the shorter edge now in its place.)
+                // In two goes. First the runs that turn no corner: a curved edge, an arc that ends at sharp corners. Then
+                // the runs that do turn corners (round the mouth of a pocket), which often come up against the first
+                // kind at their own ends and cross them there (a straight round crossing a ring that is already made
+                // is the order that is worked out).
+                foreach (bool turning in new[] { false, true })
+                    foreach (var e in picked)
+                    {
+                        // (Picked as well as another edge of a run already rolled: done with it.)
+                        if (rolled.Contains(e)) continue;
+                        // (An edge an earlier round cut back is rounded as what is left of it.)
+                        var now = Now(e);
+                        bool turns = round && Rolling.Turns(body, now, Known, Asked);
+                        if (turns != turning) continue;
+                        if (!Rolling.Wants(body, now, Known, !round, Asked)) { rest.Add(e); continue; }
+                        // (A straight edge already cut back: left until the edges cut back are done, on the second
+                        // try. See below.)
+                        if (round && now.Curve is Line3 && !ReferenceEquals(now, e))
+                        {
+                            cutLines = true;
+                            if (linesLast) { rest.Add(e); continue; }
+                        }
+                        // (The edges of its run, and with them the picked edges they are what is left of.)
+                        var run = Rolling.RunOf(body, now, Known, round ? Asked : null);
+                        rolled.UnionWith(run);
+                        rolled.UnionWith(picked.Where(p => run.Any(x => ReferenceEquals(x, Now(p)))));
+                        rolled.Add(e);
+                        var (onA, onB) = Sizes(e, now);
+                        body = Rolling.Run(this, body, now, onA, shorter, Known, !round, onB, Asked);
+                        foreach (var made in shorter.Values) original.Add(made);
+                    }
+                // The others. One that a rolled round has cut back meets that round at the corner (the flat's edge on a
+                // flat-sided boss whose round rim was just rounded): its own round has to cross the first, which is the
+                // rolling ball's work too (RunsOut in Rolling.cs), with an exact cylinder for its surface where the edge
+                // is straight. Each such round may cut back further edges, so they are taken one at a time until none
+                // of what is left has been touched.
+                for (int guard = 0; guard <= picked.Count; guard++)
                 {
-                    // (Picked as well as another edge of a run already rolled: done with it.)
-                    if (rolled.Contains(e)) continue;
-                    // (An edge an earlier round cut back is rounded as what is left of it.)
-                    var now = Now(e);
-                    bool turns = round && Rolling.Turns(body, now, Known, Asked);
-                    if (turns != turning) continue;
-                    if (!Rolling.Wants(body, now, Known, !round, Asked)) { rest.Add(e); continue; }
-                    // (The edges of its run, and with them the picked edges they are what is left of.)
-                    var run = Rolling.RunOf(body, now, Known, round ? Asked : null);
-                    rolled.UnionWith(run);
-                    rolled.UnionWith(picked.Where(p => run.Any(x => ReferenceEquals(x, Now(p)))));
-                    rolled.Add(e);
-                    var (onA, onB) = Sizes(e, now);
-                    body = Rolling.Run(this, body, now, onA, shorter, Known, !round, onB, Asked);
+                    var touched = rest.FirstOrDefault(e => !ReferenceEquals(Now(e), e));
+                    if (touched == null) break;
+                    rest.Remove(touched);
+                    var (onA, onB) = Sizes(touched, Now(touched));
+                    body = Rolling.Run(this, body, Now(touched), onA, shorter, Known, !round, onB, Asked);
                     foreach (var made in shorter.Values) original.Add(made);
                 }
-            // The others. One that a rolled round has cut back meets that round at the corner (the flat's edge on a
-            // flat-sided boss whose round rim was just rounded): its own round has to cross the first, which is the
-            // rolling ball's work too (RunsOut in Rolling.cs), with an exact cylinder for its surface where the edge
-            // is straight. Each such round may cut back further edges, so they are taken one at a time until none
-            // of what is left has been touched.
-            for (int guard = 0; guard <= picked.Count; guard++)
-            {
-                var touched = rest.FirstOrDefault(e => !ReferenceEquals(Now(e), e));
-                if (touched == null) break;
-                rest.Remove(touched);
-                var (onA, onB) = Sizes(touched, Now(touched));
-                body = Rolling.Run(this, body, Now(touched), onA, shorter, Known, !round, onB, Asked);
-                foreach (var made in shorter.Values) original.Add(made);
+                if (rest.Count == 0) return body;
+                var left = body.Edges();
+                var numbers = rest.Select(e => left.FindIndex(x => ReferenceEquals(x, e))).ToList();
+                if (numbers.Any(i => i < 0)) throw new KernelException($"The {Name} cannot round here yet: an edge next to a rolled round changes with it.");
+                return Exactly(body, numbers, rest, FirstOn);
             }
-            if (rest.Count == 0) return body;
-            var left = body.Edges();
-            var numbers = rest.Select(e => left.FindIndex(x => ReferenceEquals(x, e))).ToList();
-            if (numbers.Any(i => i < 0)) throw new KernelException($"The {Name} cannot round here yet: an edge next to a rolled round changes with it.");
-            return Exactly(body, numbers, rest, FirstOn);
+            // A straight edge that a round rolled before it has cut back at a corner (a picked corner of three: two
+            // curved edges and the straight one) is rolled at once, as the second round of that corner: it crosses
+            // the first and runs out through the third face, and the third edge's round then ends on the ball in the
+            // corner (see Rolling, End.Meets). That is the block's corner. Where the corner's three faces are not
+            // square to one another the second round's way out crosses the third edge short of where the first
+            // round's line on the face comes to it, and the third round finds no way out: two bores overlapping, the
+            // ridge between them and the two rims round it at the plate's face (57 degrees between the bores' walls
+            // at the ridge). So, where that has declined and nothing else has made it, the same again with such a
+            // straight edge left until the edges cut back are done (linesLast): the rims first, then the ridge,
+            // which is then the third round and ends on the ball in the corner touching the face and both bores.
+            // Tried last of all (see the end of Blended), so that nothing made before is made another way.
+            try { return InTurn(linesLast); }
+            catch (KernelException declined) when (cutLines && !linesLast)
+            {
+                declined.Data[CutLinesFirst] = true;
+                throw;
+            }
         }
         // Outside and inside edges picked together that meet at a corner: in two goes, see InTwoGoes (and
         // FlushCorners, which it turns to). Where that does not come out, what is fallen back on: the inside edges
@@ -2517,7 +2819,7 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
         // (The rolled way speaks of rounds; a chamfer made that way is told in its own words.)
         // Every edge of a flat face that narrows to nothing (a sliver's top): the rounds have no room to end on the
         // face near its tips, which the ways above need. Each round is cut by the other instead (see Pinched).
-        catch (KernelException e) when (round && size2 == null && (e.Message.Contains("cannot round") || e.Message.Contains("The fillet does not fit")))
+        catch (KernelException e) when (round && size2 == null && !linesLast && (e.Message.Contains("cannot round") || e.Message.Contains("The fillet does not fit")))
         {
             // (Before that: an outside and an inside edge that meet at a corner on the round side of a post or a
             // cone. With a curved edge among them the edges are rolled one after another, and the second is
@@ -2539,6 +2841,11 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
             // floor): the round is made as if the face were whole, and the part left as it is. See WholeFaces.
             // Only here, where everything above has said no, so nothing made before is made another way.
             if (twoGoes && !faceted && e.Message.Contains("an edge that the round does not end on") && WholeFaces.Run(this, S(shape), edges, size, true) is { } whole) return whole;
+            // Last, a straight edge that a round before it cut back at a corner rounded after the other edges cut
+            // back instead of at once (see InTurn): it is then the third round of that corner and ends on the ball.
+            if (e.Data.Contains(CutLinesFirst))
+                try { return Blended(shape, edges, size, true, null, twoGoes, anyWall, faceted, joins, linesLast: true); }
+                catch (KernelException) { }
             throw;
         }
         catch (KernelException e) when (!round && (e.Message.Contains("cannot round here") || e.Message.Contains("The fillet does not fit")))
@@ -2853,9 +3160,39 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
             try { return JoinedOn.Shell(this, body, open, thickness); }
             catch (KernelException) { }
             try { return ThinWalls.Shell(this, Smoothed(body, open, thickness, out var opened, out _), opened, thickness, body); }
-            catch (KernelException e) { throw e.Message.StartsWith("Shell:") ? e : declined; }
+            catch (KernelException e) when (e.Message.StartsWith("Shell:")) { throw; }
+            catch (KernelException) { }
+            // Last, the faces to be opened moved out by less than the wall (see OpenedNearer).
+            return OpenedNearer(body, open, thickness) ?? throw declined;
         }
         catch (Exception e) when (e is not KernelException) { throw new KernelException($"The {Name} could not hollow this body ({e.Message})", e); }
+    }
+
+    /// <summary>
+    /// The shell with the faces to be opened moved out by half the wall, then a quarter, an eighth and a sixteenth,
+    /// until it comes out; null where none does.
+    /// </summary>
+    /// <remarks>
+    /// How far an open face goes out does not change the hollow. What of the inside lies beyond the open face lies
+    /// outside the body and goes with it; the open face only has to go out far enough for the faces round it to cross
+    /// it. A whole wall is mostly the room there is, but not always: the inside of a dome comes to its lowest point
+    /// below the base the dome's height less the wall down, and where the wall is more than half the height that is
+    /// less than the wall. Moved out a whole wall the base then passes below the inside altogether and the edge
+    /// round it has nowhere to go. Tried only where every other way has declined, so that nothing made before is made
+    /// differently now.
+    /// </remarks>
+    private BrepShape? OpenedNearer(BrepShape body, IReadOnlyList<Face> open, double thickness)
+    {
+        foreach (double share in new[] { 0.5, 0.25, 0.125, 0.0625 })
+            try
+            {
+                var outBy = new Dictionary<Face, double>(ReferenceEqualityComparer.Instance);
+                foreach (var f in open) outBy[f] = share * thickness;
+                var made = (BrepShape)Boolean(BooleanOp.Subtract, body, new[] { Inside(body, open, thickness, outBy) });
+                if (ThinWalls.DrawsClosed(MeshToJudge(made, TessellationOptions.Default))) return made;
+            }
+            catch (KernelException) { }
+        return null;
     }
 
     /// <summary>

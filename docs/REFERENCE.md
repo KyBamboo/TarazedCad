@@ -281,11 +281,35 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   it again. Join and New Body show none (their shape is in the result). It costs the preview one more display
   mesh, the tool's, made once for each change (0.4 to 40 ms for the shapes measured, what the same shape costs
   as a New Body).
+* **What Join, Cut and Intersect work on when no bodies are chosen** (v192, the author's ruling of 21 Dec 2026).
+  With Bodies left empty, the feature takes the bodies its shape meets, less:
+  * **an inserted part's**: a STEP, STL or glTF file inserted, a KiCad footprint's model, a linked model, or the
+    copy Break Link leaves (an inserted STEP copy). They are changed only when chosen under Bodies: "Step/STL
+    parts I insert are changed only when picked, like linked models already are."
+  * **those hidden when the feature was made**, the body itself or its component: "If a body is non-visible join or
+    cut bypasses the obj." What is hidden is taken once, as the feature goes into the timeline, so showing or
+    hiding a body afterwards (to look inside, say) changes nothing that was made; a cut made while the body is shown
+    cuts it.
+  * **for Join, another component's**: a union takes its bodies into one, which cannot belong to two components, so
+    a Join meets only the bodies of its own component, and one that meets none of them makes a new body.
+
+  Cut and Intersect still reach the design's own components, a cut through an assembly cutting each part it passes
+  through ("Cut still reached my own components when visible"). A Cut or Intersect that is left nothing says what it
+  passed by ("Nothing to cut. The inserted part J01011A2337 is cut only when chosen under Bodies." or "A hidden body
+  is left alone."). Extrude starts as Join only when its own component has a solid; Box, Cylinder and the other
+  primitives placed on a face start as Join only when that face's body is of their component. Found with a maker's
+  connector of three solids (a body with a nut and a washer on it): a profile drawn on it and extruded with Join
+  took the body and the washer into one union, 12 s on the desktop at every change in the dialog, and slower still
+  in the browser.
 * **Move/Copy** (Modify, **M**, or right-click a body; `ops.feature.move(...)`): one free movement. The handles in
   the view are the tool: arrows slide the bodies along X, Y and Z, the squares slide them in a plane, the rings turn
   them, the dot moves them freely. The dialog is small: **Bodies**, **Create Copy**, and under them
   * **Values**: a small button that opens the X/Y/Z Distance and X/Y/Z Angle boxes, to type a number. Dragging a
     handle changes them whether they are shown or not; opened once, they stay open for the session.
+  * Dragging is quick also with imported parts of spline faces (v192): a body moved (turned and carried, not
+    mirrored or scaled) keeps its drawn mesh, moved with it, instead of being tessellated again at every step of
+    the drag. With a maker's connector of three solids each step took about 56 ms on the desktop for the meshes
+    alone; it takes 1 to 5 ms in all.
   * **Origin**: the point the handles sit at and the angles turn about. It is the centre of the bodies until you
     move it. With the button down the handles (drawn orange, no rings) move the origin and the bodies stay exactly
     where they are; or click a corner (an edge near its end), the middle of an edge, a hole or a round edge (its
@@ -369,7 +393,10 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   along Y, Height), standing on its flat base. **Hollow** makes a shell with an open base, like a radome or a cover:
   the wall is the same Wall Thickness everywhere, measured along the surface normal (the inner surface is the true
   offset, not a smaller ellipsoid), and must stay below the dome's tightest radius of curvature, (shortest
-  semi-axis)² / (longest semi-axis) — the radius for a hemisphere. `ops.feature.dome(diameter="40 mm", hollow=True,
+  semi-axis)² / (longest semi-axis) — the radius for a hemisphere. Within a tenth of that limit the Tarazed kernel
+  does not move the curved face in; there the inner face is a spline fitted within 0.1 µm of the true offset
+  (on the Tarazed kernel by itself as its own spline face since v192, a wall of 13.33 of a 13.333 limit
+  included). `ops.feature.dome(diameter="40 mm", hollow=True,
   wall_thickness="2 mm")`, `ops.feature.oval_dome(length="60 mm", width="40 mm", height="20 mm")`. A hollow dome takes
   **Inner Walls** (domes inside the dome, each a body of its own): see Cylinder above.
 * **Polyhedron** (Create, after Cone; `ops.feature.polyhedron(...)`): a solid with flat faces, **4 to 30** of them,

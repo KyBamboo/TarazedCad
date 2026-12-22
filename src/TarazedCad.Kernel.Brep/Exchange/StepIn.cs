@@ -49,10 +49,12 @@ internal static class StepIn
     /// <summary>
     /// Whether a solid declined only because a corner or an edge is further from its faces than an ordinary reading
     /// keeps (a twentieth of a millimetre) is read a second time allowing up to StepSolid.Loosest, and built if that
-    /// passes the check, with a note on the body. Off by default: the author decides (2026-12-17). The environment variable
-    /// TARAZEDCAD_STEP_LOOSE=1 turns it on for a run.
+    /// passes the check, with a note on the body. On by default since v191 (2026-12-20): the author ruled that such a part
+    /// is better a solid with the mark ("built loosely: ... volume uncertain by about ...") than a mesh that can only be
+    /// looked at and placed (it was off, the reading kept ready, from 2026-12-17). The environment variable
+    /// TARAZEDCAD_STEP_LOOSE=0 turns it off for a run.
     /// </summary>
-    public static bool LooseSolids { get; set; } = Environment.GetEnvironmentVariable("TARAZEDCAD_STEP_LOOSE") == "1";
+    public static bool LooseSolids { get; set; } = Environment.GetEnvironmentVariable("TARAZEDCAD_STEP_LOOSE") != "0";
 
     /// <summary>
     /// The note on a body built loosely: the widest gap kept (mm, to two figures, as the warning on loose edges gives

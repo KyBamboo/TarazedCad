@@ -350,6 +350,50 @@ public sealed class EvalContext
     /// <summary>True for a body that comes from a linked model (read-only; automatic targets leave it out).</summary>
     public bool IsLinked(EvalBody body) => body.CreatedBy != Feature.Id && LinkedModelFeature.Of(Doc, body) != null;
 
+    /// <summary>
+    /// Whether a body is of a part inserted from a file (STEP, STL, glTF, a KiCad footprint's model): its component,
+    /// or one above it, came from the import, or the import made it. A tool changes it only when it is chosen.
+    /// </summary>
+    public bool IsInserted(EvalBody body)
+    {
+        if (body.CreatedBy != Feature.Id && Doc.FindFeature(body.CreatedBy) is ImportFeature) return true;
+        var c = Doc.FindComponent(body.ComponentId);
+        for (int guard = 0; c != null && guard < 256; guard++)
+        {
+            if (c.IsImported) return true;
+            c = c.ParentId != null ? Doc.FindComponent(c.ParentId) : null;
+        }
+        return false;
+    }
+
+    /// <summary>Whether a body, or its component or one above it, was hidden when the feature was made (Feature.HiddenWhenMade).</summary>
+    public bool HiddenWhenMade(EvalBody body)
+    {
+        var h = Feature.HiddenWhenMade;
+        if (h == null || h.Count == 0) return false;
+        if (h.Contains(body.Key)) return true;
+        var c = Doc.FindComponent(body.ComponentId);
+        for (int guard = 0; c != null && guard < 256; guard++)
+        {
+            if (h.Contains(c.Id)) return true;
+            c = c.ParentId != null ? Doc.FindComponent(c.ParentId) : null;
+        }
+        return false;
+    }
+
+    /// <summary>The name of the inserted part a body is of: its topmost imported component, or the body's own name.</summary>
+    private string PartName(EvalBody body)
+    {
+        string? name = null;
+        var c = Doc.FindComponent(body.ComponentId);
+        for (int guard = 0; c != null && guard < 256; guard++)
+        {
+            if (c.IsImported) name = c.Name;
+            c = c.ParentId != null ? Doc.FindComponent(c.ParentId) : null;
+        }
+        return name ?? body.SourceName ?? body.DefaultName;
+    }
+
     // ---------------- components ----------------
 
     /// <summary>Component-local → world transform (product of occurrence placements up to the root; joints override placements).</summary>
@@ -399,17 +443,47 @@ public sealed class EvalContext
         // feature's dialog can show it see-through while it is open (EvalState.Tools).
         if (op is FeatureOperation.Cut or FeatureOperation.Intersect) State.Tools.Add(new ToolShown(Feature.Id, op, tool));
 
-        // Explicit targets when given; otherwise every solid whose world bounding box overlaps the tool's. This is a
-        // box test only, so a body whose box overlaps the tool's without the solids touching is still a target.
+        // Explicit targets when given; otherwise the solids whose world bounding box overlaps the tool's (a box test
+        // only, so a body whose box overlaps the tool's without the solids touching is still a target), less those a
+        // tool is not to change by itself (the author's ruling, 21 Dec 2026, after a maker's connector of three solids
+        // read from STEP: a sketch drawn on it and extruded took its body and the washer in it into one union, 12 s at
+        // every change of the dialog):
+        //   - a body of an inserted part (STEP, STL, a KiCad footprint) or of a linked model, read-only as it were:
+        //     "Step/STL parts I insert are changed only when picked, like linked models already are";
+        //   - a body that was hidden when the feature was made, itself or its component: "If a body is non-visible join
+        //     or cut bypasses the obj" (taken when the feature goes into the timeline, Feature.HiddenWhenMade, so that
+        //     hiding a body later to look inside does not change what was made);
+        //   - for Join, a body of another component than the feature's own: a union takes its targets into one body,
+        //     which cannot belong to two components. Cut and Intersect still reach the design's own components:
+        //     "Cut still reached my own components when visible".
+        // Chosen under Bodies, any of them is joined, cut or intersected as before.
+        var leftAlone = new List<EvalBody>();
         List<EvalBody> Targets()
         {
             if (targets is { Count: > 0 })
                 return targets.Select(Body).Where(b => b.Shape != null).ToList();
             var tol = 1e-6 * Math.Max(1, toolBounds.Diagonal);
-            // (Bodies of a linked model are read-only: a tool that only passes through one leaves it alone.)
-            return SolidBodies.Where(b => !IsLinked(b) && WorldBounds(b).Overlaps(toolBounds, tol)).ToList();
+            var near = SolidBodies.Where(b => WorldBounds(b).Overlaps(toolBounds, tol)).ToList();
+            var tg = new List<EvalBody>();
+            foreach (var b in near)
+            {
+                if (IsLinked(b) || IsInserted(b) || HiddenWhenMade(b)) leftAlone.Add(b);
+                else if (op == FeatureOperation.Join && b.ComponentId != Feature.ComponentId) continue;
+                else tg.Add(b);
+            }
+            return tg;
         }
-
+        // Said when nothing is cut or intersected and bodies were left alone that the tool passes through.
+        string LeftAlone(string verb)
+        {
+            var parts = new List<string>();
+            var inserted = leftAlone.Where(b => IsLinked(b) || IsInserted(b)).Select(b => PartName(b)).Distinct().ToList();
+            if (inserted.Count > 0)
+                parts.Add($"{(inserted.Count == 1 ? "The inserted part " : "The inserted parts ")}{string.Join(", ", inserted)} {(inserted.Count == 1 ? "is" : "are")} {verb} only when chosen under Bodies.");
+            int hidden = leftAlone.Count(b => !IsLinked(b) && !IsInserted(b) && HiddenWhenMade(b));
+            if (hidden > 0) parts.Add(hidden == 1 ? "A hidden body is left alone." : $"{hidden} hidden bodies are left alone.");
+            return parts.Count == 0 ? "" : " " + string.Join(" ", parts);
+        }
         switch (op)
         {
             case FeatureOperation.NewBody:
@@ -442,7 +516,7 @@ public sealed class EvalContext
             case FeatureOperation.Cut:
                 {
                     var tg = Targets();
-                    if (tg.Count == 0) { Warning("Nothing to cut: the tool does not touch any body."); break; }
+                    if (tg.Count == 0) { Warning(leftAlone.Count > 0 ? "Nothing to cut." + LeftAlone("cut") : "Nothing to cut: the tool does not touch any body."); break; }
                     // Each target is cut separately and keeps its own key (it may split into several bodies).
                     foreach (var t in tg)
                     {
@@ -470,7 +544,7 @@ public sealed class EvalContext
                         intersected++;
                         affected.AddRange(StoreResult(t, result));
                     }
-                    if (intersected == 0) Warning("Nothing to intersect: the tool does not touch any body.");
+                    if (intersected == 0) Warning(leftAlone.Count > 0 ? "Nothing to intersect." + LeftAlone("intersected") : "Nothing to intersect: the tool does not touch any body.");
                     break;
                 }
         }

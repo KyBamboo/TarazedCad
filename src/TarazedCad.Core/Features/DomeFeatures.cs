@@ -119,6 +119,14 @@ public static class DomeGeometry
     public static bool Same(double x, double y) => Math.Abs(x - y) <= 1e-9 * Math.Max(Math.Abs(x), Math.Abs(y));
 
     /// <summary>
+    /// For tests and probes: told, each time a hollow dome's wall or an inner wall is made, which way it was made
+    /// ("shell", "OpenCascade's text", "ruled bands", "mesh", "hemisphere"). Nothing in the program listens.
+    /// </summary>
+    public static Action<string>? WayTaken { get; set; }
+
+    private static Shape Way(string way, Shape s) { WayTaken?.Invoke(way); return s; }
+
+    /// <summary>
     /// Smallest radius of curvature of the ellipsoid with semi-axes a, b, c: s²/p with s the shortest and p the longest
     /// semi-axis, reached at the ends of the longest axis (in the plane of the shortest). A wall of constant thickness
     /// must stay thinner than this. By Blaschke's rolling theorem a ball of that radius rolls freely inside the body, so
@@ -143,16 +151,16 @@ public static class DomeGeometry
         bool exact = (k.Capabilities & KernelCaps.ExactBrep) != 0;
         // A hemisphere is a revolved quarter disc (with a concentric inner sphere when hollow): a true sphere on every
         // kernel, so its wall is exact everywhere.
-        if (Same(a, b) && Same(b, c)) return Hemisphere(k, f, a, t);
-        if (!exact && (k.Capabilities & KernelCaps.FromMesh) != 0) return k.FromMesh(Mesh(f, a, b, c, t));
+        if (Same(a, b) && Same(b, c)) return t > 0 ? Way("hemisphere", Hemisphere(k, f, a, t)) : Hemisphere(k, f, a, t);
+        if (!exact && (k.Capabilities & KernelCaps.FromMesh) != 0) return t > 0 ? Way("mesh", k.FromMesh(Mesh(f, a, b, c, t))) : k.FromMesh(Mesh(f, a, b, c, t));
         if (Same(a, b))
         {
             // Dome of revolution: a revolved quarter ellipse is exact, and so is the kernel's shell of it (the inner face is
             // the offset surface itself).
             var solid = Spheroid(k, f, a, c);
             if (t <= 0) return solid;
-            try { return k.Shell(solid, new[] { BaseFace(k, solid, f) }, t); }
-            catch (KernelException) { return SmoothWall(k, f, a, b, c, t, solid) ?? CutOffsetWall(k, f, a, b, c, t, solid, notes); }
+            try { return Way("shell", k.Shell(solid, new[] { BaseFace(k, solid, f) }, t)); }
+            catch (KernelException declined) { return SmoothWall(k, f, a, b, c, t, solid) ?? Banded(k, f, a, b, c, t, solid, notes, declined); }
         }
         var outer = ScaledSphere(k, f, a, b, c);
         if (t <= 0) return outer;
@@ -162,17 +170,51 @@ public static class DomeGeometry
         // (From a half ellipsoid whose pole is at the top. The one used for the solid dome has its two poles on the
         // rim of the base, which suits OpenCascade's measuring; hollowed, the inner face would have to end short of
         // them or pass beyond them, and a face cannot have a pole in its middle or lose one and stay the face it was.)
+        KernelException? refused = null;
         if (k is TarazedCad.Kernel.Brep.BrepKernel or TarazedCad.Kernel.Brep.HybridKernel)
             try
             {
                 var upright = ScaledSphere(k, f, a, b, c, poleUp: true);
                 var hollowed = k.Shell(upright, new[] { BaseFace(k, upright, f) }, t);
-                if ((k is TarazedCad.Kernel.Brep.BrepKernel || hollowed is TarazedCad.Kernel.Brep.HybridShape { IsNative: true }) && k.IsValid(hollowed, out _)) return hollowed;
+                if ((k is TarazedCad.Kernel.Brep.BrepKernel || hollowed is TarazedCad.Kernel.Brep.HybridShape { IsNative: true }) && k.IsValid(hollowed, out _)) return Way("shell", hollowed);
             }
-            catch (KernelException) { }
+            catch (KernelException e) { refused = e; }
         // The smooth inner face first; the ruled bands only if the kernel will not take it.
-        return SmoothWall(k, f, a, b, c, t, outer) ?? CutOffsetWall(k, f, a, b, c, t, outer, notes);
+        return SmoothWall(k, f, a, b, c, t, outer) ?? Banded(k, f, a, b, c, t, outer, notes, refused);
     }
+
+    /// <summary>
+    /// The wall with ruled bands inside (<see cref="CutOffsetWall"/>). Where the Tarazed kernel by itself has declined to
+    /// hollow the dome and does not take the bands either, what is said is why it declined, in words.
+    /// </summary>
+    private static Shape Banded(IGeometryKernel k, Frame3d f, double a, double b, double c, double t, Shape outer, List<string>? notes, KernelException? declined)
+    {
+        int noted = notes?.Count ?? 0;
+        try { return CutOffsetWall(k, f, a, b, c, t, outer, notes); }
+        catch (KernelException) when (k is TarazedCad.Kernel.Brep.BrepKernel && declined != null)
+        {
+            // (The bands' note goes with them.)
+            if (notes != null && notes.Count > noted) notes.RemoveRange(noted, notes.Count - noted);
+            throw Declined(a, b, c, 0, t, declined);
+        }
+    }
+
+    /// <summary>
+    /// Why the Tarazed kernel by itself has not made a wall from depth <paramref name="d"/> to d + t. Where it reaches
+    /// close to the tightest radius of curvature that is the reason, said in words: the kernel moves a curved face in
+    /// only while a tenth of its bend is left (OffsetSurface.Folds in the kernel), and the fitted inner face (taken
+    /// there since v192) did not come out either. Otherwise it is the kernel's own refusal.
+    /// </summary>
+    private static Exception Declined(double a, double b, double c, double d, double t, KernelException declined)
+    {
+        double limit = MinCurvatureRadius(a, b, c);
+        if (d + t <= 0.85 * limit) return declined;
+        string what = d > 0 ? $"an inner wall reaching {Mm(d + t)} in" : $"a wall of {Mm(t)}";
+        return new FeatureException($"The Tarazed kernel cannot make {what} yet: that is too close to the tightest radius of curvature of this dome ({Mm(limit)}). "
+            + $"It moves a curved face in only while more than a tenth of its bend is left, and the inner face fitted in its place did not come out here.");
+    }
+
+    private static string Mm(double v) => $"{v:0.###} mm";
 
     /// <summary>
     /// An inner wall of a hollow dome: the wall between the surfaces <paramref name="d"/> and d + t inside the dome's own
@@ -185,44 +227,69 @@ public static class DomeGeometry
     /// </summary>
     public static Shape InnerWall(IGeometryKernel k, Frame3d f, double a, double b, double c, double d, double t)
     {
-        if (Same(a, b) && Same(b, c)) return Hemisphere(k, f, a - d, t);
+        if (Same(a, b) && Same(b, c)) return Way("hemisphere", Hemisphere(k, f, a - d, t));
         bool exact = (k.Capabilities & KernelCaps.ExactBrep) != 0;
-        if (!exact && (k.Capabilities & KernelCaps.FromMesh) != 0) return k.FromMesh(Mesh(f, a, b, c, t, d));
+        if (!exact && (k.Capabilities & KernelCaps.FromMesh) != 0) return Way("mesh", k.FromMesh(Mesh(f, a, b, c, t, d)));
+        KernelException? declined = null;
         try
         {
             var whole = Same(a, b) ? Spheroid(k, f, a, c) : ScaledSphere(k, f, a, b, c, poleUp: true);
             var space = k.Boolean(BooleanOp.Subtract, whole, new[] { k.Shell(whole, new[] { BaseFace(k, whole, f) }, d) });
             var wall = k.Shell(space, new[] { BaseFace(k, space, f) }, t);
-            if (k.IsValid(wall, out _) && k.Solids(wall).Count == 1) return wall;
+            if (k.IsValid(wall, out _) && k.Solids(wall).Count == 1) return Way("shell", wall);
         }
-        catch (KernelException) { }
-        if ((k.Capabilities & KernelCaps.Serialize) != 0 && DomeCavity.Fit(a, b, c, d) is { } outside && DomeCavity.Fit(a, b, c, d + t) is { } inside)
+        catch (KernelException e) { declined = e; }
+        // The second way: the two fitted hollows, one taken from the other (OpenCascade's text where the kernel reads it;
+        // the Tarazed kernel by itself takes them as its own spline faces).
+        if (TakesFittedFaces(k) && DomeCavity.Fit(a, b, c, d) is { } outside && DomeCavity.Fit(a, b, c, d + t) is { } inside)
             try
             {
-                Shape Hollow(DomeCavity.Surface fit) => k.Transform(k.Deserialize(System.Text.Encoding.ASCII.GetBytes(DomeCavity.Brep(fit))), f.ToMatrix());
+                Shape Hollow(DomeCavity.Surface fit) => k.Transform(Cavity(k, fit), f.ToMatrix());
                 var wall = k.Boolean(BooleanOp.Subtract, Hollow(outside), new[] { Hollow(inside) });
-                if (k.IsValid(wall, out _) && k.Solids(wall).Count == 1) return wall;
+                if (k.IsValid(wall, out _) && k.Solids(wall).Count == 1) return Way(FittedWay(k), wall);
             }
             catch (KernelException) { }
+        if (k is TarazedCad.Kernel.Brep.BrepKernel && declined != null && Declined(a, b, c, d, t, declined) is FeatureException said) throw said;
         throw new FeatureException("This kernel cannot make an inner wall of an oval dome.");
     }
 
     /// <summary>
+    /// Whether the kernel can be handed a shape in OpenCascade's BRep text: OpenCascade, and the Tarazed kernel with
+    /// OpenCascade behind it (which passes such text on). The Tarazed kernel by itself reads only its own files.
+    /// </summary>
+    private static bool ReadsOpenCascadeText(IGeometryKernel k) => (k.Capabilities & KernelCaps.Serialize) != 0 && k is not TarazedCad.Kernel.Brep.BrepKernel;
+
+    /// <summary>
+    /// Whether the kernel takes the fitted hollow (<see cref="DomeCavity"/>): in OpenCascade's text, or, the Tarazed
+    /// kernel by itself, as its own spline face (BrepKernel.CappedSpline, since v192).
+    /// </summary>
+    private static bool TakesFittedFaces(IGeometryKernel k) => ReadsOpenCascadeText(k) || k is TarazedCad.Kernel.Brep.BrepKernel;
+
+    /// <summary>The fitted hollow as the kernel takes it: OpenCascade's text, or the Tarazed kernel's own spline face.</summary>
+    private static Shape Cavity(IGeometryKernel k, DomeCavity.Surface fit) => k is TarazedCad.Kernel.Brep.BrepKernel own
+        ? own.CappedSpline(fit.Poles, fit.U, fit.V)
+        : k.Deserialize(System.Text.Encoding.ASCII.GetBytes(DomeCavity.Brep(fit)));
+
+    /// <summary>What the second way is called where a wall was made by it (the dome tests and the probe ask).</summary>
+    private static string FittedWay(IGeometryKernel k) => k is TarazedCad.Kernel.Brep.BrepKernel ? "the Tarazed kernel's fitted face" : "OpenCascade's text";
+
+    /// <summary>
     /// Hollows an exact dome by cutting out a cavity whose top is one smooth face fitted to the true offset surface
-    /// within <see cref="DomeCavity.Tolerance"/> (see <see cref="DomeCavity"/>). Null when the kernel does not read
-    /// OpenCascade's BRep text, the fit cannot reach the tolerance, or the kernel finds the cavity or the cut invalid.
+    /// within <see cref="DomeCavity.Tolerance"/> (see <see cref="DomeCavity"/>): in OpenCascade's BRep text, or the
+    /// Tarazed kernel's own spline face where it works alone. Null when the kernel takes neither, the fit cannot reach
+    /// the tolerance, or the kernel finds the cavity or the cut invalid.
     /// </summary>
     private static Shape? SmoothWall(IGeometryKernel k, Frame3d f, double a, double b, double c, double t, Shape outer)
     {
-        if ((k.Capabilities & KernelCaps.Serialize) == 0) return null;
+        if (!TakesFittedFaces(k)) return null;
         var fit = DomeCavity.Fit(a, b, c, t);
         if (fit == null) return null;
         try
         {
-            var cavity = k.Deserialize(System.Text.Encoding.ASCII.GetBytes(DomeCavity.Brep(fit)));
+            var cavity = Cavity(k, fit);
             if (!k.IsValid(cavity, out _)) return null;
             var r = k.Boolean(BooleanOp.Subtract, outer, new[] { k.Transform(cavity, f.ToMatrix()) });
-            return k.IsValid(r, out _) ? r : null;
+            return k.IsValid(r, out _) && (k is not TarazedCad.Kernel.Brep.BrepKernel || k.Solids(r).Count == 1) ? Way(FittedWay(k), r) : null;
         }
         catch (KernelException) { return null; }
     }
@@ -310,7 +377,7 @@ public static class DomeGeometry
                     new Region2d(new Loop2d(PeriodicSpline(rings[i]))).Normalized())).ToList();
                 var cavity = k.Loft(sections, new LoftOptions { Ruled = true });
                 notes?.Add($"The inner wall is made of {heights.Count - 2} ruled bands, within {tol:0.###} mm of a constant wall: this kernel cannot offset the surface of an oval dome.");
-                return k.Boolean(BooleanOp.Subtract, outer, new[] { cavity });
+                return Way("ruled bands", k.Boolean(BooleanOp.Subtract, outer, new[] { cavity }));
             }
             if (n >= 128) throw new FeatureException("This wall is too thick for the curvature of this oval dome to be built exactly; make it thinner.");
         }
