@@ -192,6 +192,12 @@ public sealed class EvalContext
             foreach (var r in group)
             {
                 if (r.TextId != 0) { regions.AddRange(TextRegions(sk, r.TextId, group.Key)); continue; }
+                // A region cut into pieces by a curve drawn across it later: the pieces, together the region picked.
+                if (SplitPieces(sk.Regions, r) is { } pieces)
+                {
+                    foreach (var i in pieces) if (used.Add(i)) regions.Add(sk.Regions[i]);
+                    continue;
+                }
                 var idx = MatchRegion(sk.Regions, r);
                 if (idx < 0) throw new FeatureException($"A profile of {Doc.FindFeature(group.Key)?.Name ?? group.Key} no longer exists. Re-select the profile.");
                 if (used.Add(idx)) regions.Add(sk.Regions[idx]);
@@ -199,6 +205,32 @@ public sealed class EvalContext
             result.Add(new PlanarProfile(sk.Frame, regions));
         }
         return result;
+    }
+
+    /// <summary>
+    /// The pieces a picked region was cut into by curves drawn across it since (v194), or null. Where no region is
+    /// bounded by the very curves the pick noted, the regions bounded only by those curves and curves drawn after them
+    /// (higher ids), each with at least one of the noted curves round it, are its pieces
+    /// if together they have its area (to 1 %): a line drawn across a rectangle leaves the extrude the whole rectangle,
+    /// in two pieces joined again, and not one half. Null without noted curves or where that does not hold (the region
+    /// changed otherwise: then <see cref="MatchRegion"/>).
+    /// </summary>
+    public static List<int>? SplitPieces(IReadOnlyList<Region2d> regions, ProfileRef r)
+    {
+        if (r.Curves is not { Count: > 0 } curves || r.Area <= 0) return null;
+        if (regions.Any(g => g.Outer.CurveIdSet().SequenceEqual(curves))) return null;
+        int newest = curves.Max();
+        var noted = curves.ToHashSet();
+        var pieces = new List<int>();
+        for (int i = 0; i < regions.Count; i++)
+        {
+            var ids = regions[i].Outer.CurveIdSet();
+            if (ids.Count == 0 || !ids.Any(noted.Contains) || ids.Any(id => !noted.Contains(id) && id <= newest)) continue;
+            pieces.Add(i);
+        }
+        if (pieces.Count < 2) return null;
+        double area = pieces.Sum(i => regions[i].Area());
+        return Math.Abs(area - r.Area) <= 0.01 * r.Area ? pieces : null;
     }
 
     /// <summary>Index of the region matching a reference, or -1.</summary>
@@ -212,6 +244,22 @@ public sealed class EvalContext
             var c = GeometryUtil.RegionCentroid(reg);
             var size = Math.Max(1e-6, Math.Sqrt(Math.Max(r.Area, 1e-12)));
             return Vec2d.Distance(c, r.Hint) < 0.02 * size + 1e-6 && Math.Abs(reg.Area() - r.Area) <= 0.02 * Math.Max(r.Area, 1e-9) + 1e-9;
+        }
+        // First by the curves around it (v194), where the pick has them: the one region whose outside is made of the
+        // same sketch curves is the region picked, however its size, place or holes changed; where several are (the
+        // two moons and the lens two crossing circles make are all of both circles), the rules below choose among
+        // those alone. Where none is (a curve deleted, or one drawn across it), the rules below choose as before.
+        if (r.Curves is { Count: > 0 } curves)
+        {
+            var same = Enumerable.Range(0, regions.Count).Where(i => regions[i].Outer.CurveIdSet().SequenceEqual(curves)).ToList();
+            if (same.Count == 1) return same[0];
+            if (same.Count > 1)
+            {
+                if (r.Region >= 0 && same.Contains(r.Region) && Close(regions[r.Region])) return r.Region;
+                foreach (var i in same) if (Close(regions[i])) return i;
+                foreach (var i in same.OrderBy(i => regions[i].Area())) if (regions[i].Contains(r.Hint)) return i;
+                return same.OrderBy(i => Vec2d.Distance(GeometryUtil.RegionCentroid(regions[i]), r.Hint)).First();
+            }
         }
         // Order of attempts: the stored index if it still fits, then any region that fits (the list was renumbered).
         if (r.Region >= 0 && r.Region < regions.Count && Close(regions[r.Region])) return r.Region;
@@ -237,7 +285,8 @@ public sealed class EvalContext
     /// <summary>Reference to region <paramref name="index"/> with the centroid and area hints <see cref="MatchRegion"/>
     /// uses.</summary>
     public static ProfileRef MakeProfileRef(string sketchId, IReadOnlyList<Region2d> regions, int index) =>
-        new(sketchId, index, GeometryUtil.RegionCentroid(regions[index]), regions[index].Area());
+        new(sketchId, index, GeometryUtil.RegionCentroid(regions[index]), regions[index].Area())
+        { Curves = regions[index].Outer.CurveIds != null ? regions[index].Outer.CurveIdSet() : null };
 
     /// <summary>Profile reference standing for a whole sketch text (all its filled glyphs).</summary>
     public static ProfileRef MakeTextProfileRef(string sketchId, Sketching.SketchModel model, int textId)
@@ -279,6 +328,9 @@ public sealed class EvalContext
     {
         var body = Body(bodyKey);
         var mesh = MeshOf(body);
+        // By its name first (v194): the face or edge so named is the one picked, wherever it is now and whatever its
+        // number. Where the pick has no name (designs saved before), or the name is gone, as before.
+        if (ByName(body, r) is var named and >= 0) return (body, mesh, named);
         // With a note of which face or edge it was (v193): the one still where it was picked (whatever its index now:
         // an upstream change that left it in place must not hand it to another face that took its place among the
         // body's faces), else the one the note names while the note fits the body; otherwise, and for picks without a
@@ -295,7 +347,48 @@ public sealed class EvalContext
         }
         var count = r.Kind == TopoKind.Face ? mesh.Faces.Count : mesh.Edges.Count;
         if (idx < 0 || idx >= count) throw new FeatureException($"A selected {r.Kind.ToString().ToLowerInvariant()} of {BodyName(body)} can no longer be found. Re-select it.");
+        NotFoundByName(body, r, idx);
         return (body, mesh, idx);
+    }
+
+    /// <summary>
+    /// The index of a picked face or edge on a body, -1 where it is not found: by its name first, by where it was
+    /// otherwise (with a word where the one found there is not related to the name).
+    /// </summary>
+    public int FindTopo(EvalBody body, TopoRef r)
+    {
+        if (ByName(body, r) is var named and >= 0) return named;
+        int idx = TopoResolver.Resolve(MeshOf(body), r);
+        if (idx >= 0) NotFoundByName(body, r, idx);
+        return idx;
+    }
+
+    /// <summary>The face or edge a pick names on a body (<see cref="TopoNames"/>); -1 where it has no name, or none or
+    /// more than one has it now.</summary>
+    private int ByName(EvalBody body, TopoRef r)
+    {
+        if (r.Name == null || body.Shape == null) return -1;
+        int named = TopoNames.Find(body, r.Kind, r.Name, Kernel, Tessellation);
+        if (named < 0 || !r.Name.Contains('#')) return named;
+        // A name told apart from others of its source by "#k" (the faces of a box, a face cut in two) is held to its
+        // order among them, which a change further back can turn round: among those, the one still where the pick
+        // was is taken first, the order only where none is.
+        var siblings = TopoNames.Siblings(body, r.Kind, r.Name, Kernel, Tessellation);
+        int at = TopoResolver.At(MeshOf(body), r);
+        return at >= 0 && siblings.Contains(at) ? at : named;
+    }
+
+    /// <summary>
+    /// A pick whose name is gone, found by where it was instead: said in words unless the one found is of the same
+    /// face (a piece of it, or for an edge one of its faces), so a different edge is never taken without a word.
+    /// </summary>
+    private void NotFoundByName(EvalBody body, TopoRef r, int idx)
+    {
+        if (r.Name == null || body.Shape == null) return;
+        var now = TopoNames.Of(body, r.Kind, idx, Kernel, Tessellation);
+        if (now != null && TopoNames.Related(r.Name, now)) return;
+        var kind = r.Kind.ToString().ToLowerInvariant();
+        Warning($"A selected {kind} of {BodyName(body)} is not there any more; the {kind} now where it was is used. Check it, or re-select it.");
     }
 
     /// <summary>Resolves many references on one body (used for fillet/chamfer edges, shell faces).</summary>
@@ -306,8 +399,14 @@ public sealed class EvalContext
         var list = new List<int>();
         foreach (var r in refs)
         {
-            var idx = TopoResolver.Resolve(mesh, r);
-            if (idx < 0) throw new FeatureException($"A selected {r.Kind.ToString().ToLowerInvariant()} of {BodyName(body)} can no longer be found. Re-select it.");
+            // By its name first (v194), then by where it was, as ResolveTopo.
+            var idx = ByName(body, r);
+            if (idx < 0)
+            {
+                idx = TopoResolver.Resolve(mesh, r);
+                if (idx < 0) throw new FeatureException($"A selected {r.Kind.ToString().ToLowerInvariant()} of {BodyName(body)} can no longer be found. Re-select it.");
+                NotFoundByName(body, r, idx);
+            }
             if (!list.Contains(idx)) list.Add(idx);
         }
         return list;
@@ -319,13 +418,31 @@ public sealed class EvalContext
 
     /// <summary>Adds a new body (Fusion "New Body").</summary>
     public EvalBody AddBody(Shape shape, string? componentId = null, string? key = null, Imaging.ColorRgba? color = null, string? name = null, Materials.PbrMaterial? material = null, ShapeMesh? sourceMesh = null,
-        IReadOnlyList<(TopoRef Face, Imaging.ColorRgba Color)>? faceColors = null)
+        IReadOnlyList<(TopoRef Face, Imaging.ColorRgba Color)>? faceColors = null, EvalBody? from = null)
     {
         State.BodyCounter++;
         var b = new EvalBody(key ?? NewBodyKey(), shape, componentId ?? Feature.ComponentId, Feature.Id, State.BodyCounter)
         { SourceColor = color, SourceName = name, SourceMaterial = material, SourceMesh = sourceMesh, SourceFaceColors = faceColors };
+        b.NameOrigin = new NameOrigin(from, Feature.Id, SourcesIn(b.ComponentId));
         State.AddBody(b);
         return b;
+    }
+
+    /// <summary>
+    /// The names this feature gives the faces it makes (<see cref="TopoNames"/>), in world coordinates; set by a
+    /// feature before it adds or changes bodies (an extrude: one per side and end of its tool). Null: none, the faces it
+    /// makes are named "&lt;feature&gt;:new".
+    /// </summary>
+    public IReadOnlyList<NameSource>? NameSources { get; set; }
+
+    /// <summary><see cref="NameSources"/> in the coordinates of a component's bodies.</summary>
+    private IReadOnlyList<NameSource>? SourcesIn(string componentId)
+    {
+        if (NameSources is not { Count: > 0 } sources) return null;
+        var w = ComponentToWorld(componentId);
+        if (w.IsIdentity) return sources;
+        var toLocal = w.Inverse();
+        return sources.Select(x => x.Transformed(toLocal)).ToList();
     }
 
     /// <summary>Adds a display-only body (e.g. mesh-imported geometry when the kernel cannot accept it).</summary>
@@ -340,13 +457,21 @@ public sealed class EvalContext
     }
 
     /// <summary>Gives a body a new shape in place (same key, so names, appearance and references carry over).</summary>
-    public void ReplaceBody(EvalBody body, Shape shape) { Writable(body); State.ReplaceBody(body.WithShape(shape)); }
+    public void ReplaceBody(EvalBody body, Shape shape)
+    {
+        Writable(body);
+        var changed = body.WithShape(shape);
+        changed.NameOrigin = new NameOrigin(body, Feature.Id, SourcesIn(body.ComponentId));
+        State.ReplaceBody(changed);
+    }
 
     /// <summary>Replaces a body's shape with a transformed copy (Move, Scale): its imported appearance moves with it.</summary>
     public void ReplaceBodyMoved(EvalBody body, Shape shape, Mat4d moved)
     {
         Writable(body);
-        State.ReplaceBody(body.WithShape(shape, moved));
+        var changed = body.WithShape(shape, moved);
+        changed.NameOrigin = new NameOrigin(body, Feature.Id, null, moved);
+        State.ReplaceBody(changed);
         Threads.ThreadService.OnBodyMoved(State, body.Key, moved);
         Sheet.SheetService.OnBodyMoved(State, body.Key, moved);
     }
@@ -358,6 +483,7 @@ public sealed class EvalContext
             faceColors: source.SourceFaceColorsMoved(moved));
         copy.FacePaint = source.FacePaintMoved(moved);
         copy.Placed = moved * source.Placed;
+        copy.NameOrigin = new NameOrigin(source, Feature.Id, null, moved);
         Threads.ThreadService.OnBodyCopied(State, source.Key, copy.Key, moved);
         Sheet.SheetService.OnBodyCopied(State, source.Key, copy.Key, moved);
         return copy;
@@ -673,7 +799,7 @@ public sealed class EvalContext
         // recomputes. Which lump comes first is the kernel's order.
         for (int i = 1; i < lumps.Count; i++)
         {
-            var piece = AddBody(lumps[i], target.ComponentId, $"{target.Key}/{Feature.Id}.{i}");
+            var piece = AddBody(lumps[i], target.ComponentId, $"{target.Key}/{Feature.Id}.{i}", from: target);
             piece.Placed = target.Placed; // placed as the body it came from (a face picked on it is noted in that frame)
             keys.Add(piece.Key);
         }

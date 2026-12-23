@@ -25,11 +25,27 @@ public sealed class FeatureDialog
     public FeatureEditSession? Session { get; private set; }
     public Rect Rect { get; private set; }
 
+    /// <summary>
+    /// "See through" (the author's list of 22 Dec, item 6): while a hollow is being made or edited, every body is drawn
+    /// see-through, so every wall inside shows. The view only, for the time being: not in the design, not undoable,
+    /// off again when this dialog closes or another opens.
+    /// </summary>
+    public bool SeeThrough { get; set; }
+    /// <summary>The opacity every body is drawn with while See through is on (a check box alone: the toolkit has no slider).</summary>
+    public const float SeeThroughOpacity = 0.25f;
+    /// <summary>Where the See through check box was last drawn (empty when it was not), for tests to click.</summary>
+    public Rect SeeThroughBox { get; private set; }
+    /// <summary>Whether the dialog offers See through: a hollow being made (a Cylinder, Box, Cone or Dome with Hollow on) or a Shell.</summary>
+    public static bool OffersSeeThrough(Feature f) => f is HollowPrimitiveFeature { Hollow: true } or DomeFeatureBase { Hollow: true } or ShellFeature;
+    /// <summary>Whether the view is to draw every body see-through just now.</summary>
+    public bool SeeingThrough => SeeThrough && Session?.Feature is { } f && OffersSeeThrough(f);
+
     public FeatureDialog(Workbench wb) { _wb = wb; }
 
     public void Open(FeatureEditSession s)
     {
         Session = s;
+        SeeThrough = false;
         // First empty selection input becomes active (else the first selection input).
         var props = s.Rna.Properties.Where(p => PropDrawer.IsSelectionProp(p) && p.IsVisible(s.Feature)).ToList();
         var empty = props.FirstOrDefault(p => IsEmpty(p.Get(s.Feature)));
@@ -60,13 +76,15 @@ public sealed class FeatureDialog
     public void Close()
     {
         Session = null;
+        SeeThrough = false;
         _wb.SetRowPick(null);
         MoveRows.Closed();
         _wb.Props.ActiveSelectionProp = null;
         _wb.SelectionInputChanged();
     }
 
-    public void Draw(Rect viewport)
+    /// <param name="keepClear">The view cube's corner: the dialog is never put over it.</param>
+    public void Draw(Rect viewport, Rect keepClear = default)
     {
         var s = Session;
         if (s == null) return;
@@ -82,6 +100,8 @@ public sealed class FeatureDialog
         if (f is RoutePipeFeature routed) rows += RoutePipeRows.Rows(routed) - 1;
         // (The inner walls of a hollow Cylinder or Dome likewise: see WallRows.)
         if (f is IInnerWalls walled && s.Rna.Find(nameof(IInnerWalls.InnerWalls))?.IsVisible(f) == true) rows += WallRows.Rows(walled) - 1;
+        // (See through, while a hollow is being made: one row.)
+        if (OffersSeeThrough(f)) rows += 1;
         var msg = s.Message ?? (f as IDialogNote)?.DialogNote;
         // A note that offers a change at a click (IDialogNoteAction) has its button under the text, inside the box.
         var noteAction = s.Message == null && msg != null ? (f as IDialogNoteAction)?.NoteAction : null;
@@ -94,13 +114,21 @@ public sealed class FeatureDialog
         // A dialog taller than the view (many inputs, a short window) is cut to the view and its inputs scroll
         // between the title and the OK/Cancel strip, which both stay in sight.
         float h = Math.Min(full, Math.Max(160, viewport.H - 8));
-        bool scrolls = h < full - 0.5f;
-        // Docked at the top right of the viewport, moved by the user's drag offset and kept inside the viewport.
-        var x = viewport.Right - w - 16 + _offset.X;
-        var y = viewport.Y + 16 + _offset.Y;
-        x = Math.Clamp(x, viewport.X + 4, viewport.Right - w - 4);
+        // Docked at the right of the viewport under the view cube, so it covers no more of the model than before and
+        // never the cube; a dialog too tall to fit there whole goes beside the cube (to its left) where there is room,
+        // else stays under it and its inputs scroll. Moved by the user's drag offset and kept inside the viewport;
+        // dragged onto the cube, it is put beside or under it.
+        float under = keepClear.IsEmpty ? viewport.Y + 16 : keepClear.Bottom + 8;
+        bool beside = !keepClear.IsEmpty && viewport.Bottom - 4 - under < full && keepClear.X - 12 - w >= viewport.X + 4;
+        var x = (beside ? keepClear.X - 12 - w : viewport.Right - w - 16) + _offset.X;
+        var y = (beside ? viewport.Y + 16 : under) + _offset.Y;
+        x = Math.Clamp(x, viewport.X + 4, Math.Max(viewport.X + 4, viewport.Right - w - 4));
         y = Math.Clamp(y, viewport.Y + 4, Math.Max(viewport.Y + 4, viewport.Bottom - h - 4));
-        Rect = new Rect(x, y, w, h);
+        var placed = new Rect(x, y, w, h).KeptOff(keepClear, viewport);
+        // It is cut to what is left of the view below where it stands (its inputs scroll).
+        h = Math.Min(h, Math.Max(160, viewport.Bottom - 4 - placed.Y));
+        bool scrolls = h < full - 0.5f;
+        Rect = placed.WithHeight(h);
         // Layer 50: the viewport underneath does not see clicks on the dialog. Every return below restores the layer.
         ui.Block(Rect, 50);
         var prev = ui.Layer; ui.Layer = 50;
@@ -152,6 +180,20 @@ public sealed class FeatureDialog
             changed |= _wb.Props.Draw(l, f, prop, "dlg:" + f.Id);
         }
         if (f is MoveFeature move && MoveRows.For(move)) changed |= MoveRows.Draw(_wb, l, s, move, "dlg:" + f.Id);
+        // See through: a check box of the dialog's own, not an input of the feature (nothing is previewed again).
+        SeeThroughBox = Rect.Empty;
+        if (OffersSeeThrough(f))
+        {
+            var r = l.Row();
+            var lw = r.W * 0.42f;
+            SeeThroughBox = new Rect(r.X + lw, r.Y, r.W - lw, r.H);
+            bool on = SeeThrough;
+            if (ui.Checkbox(SeeThroughBox, "See through", ref on, "For the time being: every body is drawn see-through, so every wall inside shows. The view only: not kept in the design, and off again when this dialog closes."))
+            {
+                SeeThrough = on;
+                _wb.RequestRedraw();
+            }
+        }
         _wb.Props.LiveDelay = 0;
         if (changed)
         {

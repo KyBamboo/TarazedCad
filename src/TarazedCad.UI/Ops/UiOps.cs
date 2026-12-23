@@ -87,6 +87,30 @@ public sealed class PreferencesOp : UiOperator
 }
 
 /// <summary>
+/// The open dialog's See through (the author's list of 22 Dec, item 6) as a command, for scripts and the command
+/// search: every body drawn see-through while a hollow is being made. The view only; not kept, not undoable.
+/// </summary>
+[Operator("dialog.see_through", "See Through", Description = "While a hollow is being made (a Cylinder, Box, Cone or Dome with Hollow on, or a Shell): draw every body see-through, so every wall inside shows. The view only, for the time being: off again when the dialog closes.", Icon = "eye", Flags = OpFlags.None)]
+public sealed class SeeThroughOp : UiOperator
+{
+    [Prop("On", Description = "True to see through, false to see the bodies as they are. Not given: the other way round from now.")]
+    public bool? On { get; set; }
+
+    public override OpStatus Execute(OpContext ctx)
+    {
+        var dialog = Wb!.Dialog;
+        if (dialog.Session?.Feature is not { } f || !Editors.FeatureDialog.OffersSeeThrough(f))
+        {
+            ctx.Session.Report(ReportLevel.Error, "See through is for a hollow being made: open a Cylinder, Box, Cone or Dome with Hollow on, or a Shell, first.");
+            return OpStatus.Cancelled;
+        }
+        dialog.SeeThrough = On ?? !dialog.SeeThrough;
+        Wb.RequestRedraw();
+        return OpStatus.Finished;
+    }
+}
+
+/// <summary>
 /// What the 3D view's corner shows (Preferences > View Cube does the same): one of the eleven shapes, and whether the
 /// labelled cube comes up round a shape under the pointer. Kept in the preferences, not in the design.
 /// </summary>

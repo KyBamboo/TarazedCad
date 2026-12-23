@@ -84,13 +84,18 @@ public sealed class ExtrudeFeature : ProfileFeature
         var taper = ctx.Angle(Taper, "Taper angle");
         // One tool solid per sketch plane, each combined with the model in turn. Range is recomputed per profile, so a
         // through-all extent also sizes itself to bodies made by the earlier profiles.
-        foreach (var profile in profiles)
+        for (int pi = 0; pi < profiles.Count; pi++)
         {
+            var profile = profiles[pi];
             var (start, end) = Range(ctx, profile.Plane);
             if (Math.Abs(end - start) < 1e-9) throw new FeatureException("Extrude distance is zero.");
             var tool = Math.Abs(taper) > 1e-12 ? Tapered(ctx, profile, start, end, taper) : ctx.Kernel.Extrude(profile, start, end);
+            // The tool's faces named after the sketch curves they are swept from (v194), so a pick on them is found
+            // again whatever else the sketch comes to hold.
+            ctx.NameSources = TopoNames.Extruded(Id, profile, pi, start, end, Math.Abs(taper) > 1e-12);
             ctx.ApplyOperation(tool, Operation, TargetBodies);
         }
+        ctx.NameSources = null;
     }
 
     /// <summary>
@@ -528,8 +533,8 @@ public abstract class PrimitiveFeature : Feature
     }
 }
 
-[Feature("box", "Box", Category = "Create", Icon = "box", Order = 60, Description = "Box primitive: its base is centred on the X/Y/Z position.")]
-public sealed class BoxFeature : PrimitiveFeature
+[Feature("box", "Box", Category = "Create", Icon = "box", Order = 60, Description = "Box primitive, solid or hollow (a square tube, a tray, a lid or a sealed box, with more walls inside it if wanted): its base is centred on the X/Y/Z position.")]
+public sealed class BoxFeature : HollowPrimitiveFeature
 {
     [Prop("Length", Subtype = PropSubtype.Distance)] public Expr Length { get; set; } = "40 mm";
     [Prop("Width", Subtype = PropSubtype.Distance)] public Expr Width { get; set; } = "30 mm";
@@ -540,6 +545,15 @@ public sealed class BoxFeature : PrimitiveFeature
         var f = Placement(ctx);
         double l = ctx.Length(Length, "Length"), w = ctx.Length(Width, "Width"), h = ctx.Length(Height, "Height");
         if (l <= 0 || w <= 0 || Math.Abs(h) < 1e-9) throw new FeatureException("Box dimensions must be positive.");
+        if (Hollow)
+        {
+            // Hollow: the walls stand on the base (or hang |h| below it), each a box less the box of its hollow.
+            var b = h < 0 ? f.Offset(h) : f;
+            var (wall, end, inner) = HollowInputs(ctx);
+            var walls = BoxGeometry.Plan(l, w, Math.Abs(h), wall, Ends, end, inner);
+            InnerWallList.Apply(ctx, walls.Select(x => BoxGeometry.Build(ctx.Kernel, b, x)).ToList(), Operation, TargetBodies);
+            return;
+        }
         // The kernel's box grows from a corner: move the frame to the base corner (-l/2, -w/2), and for a negative
         // height also down by |h| so the box hangs below the placement plane.
         var corner = new Frame3d(f.PointAt(-l / 2, -w / 2) + (h < 0 ? f.ZDir * h : Vec3d.Zero), f.XDir, f.YDir);
@@ -547,18 +561,19 @@ public sealed class BoxFeature : PrimitiveFeature
     }
 }
 
-[Feature("cylinder", "Cylinder", Category = "Create", Icon = "cylinder", Order = 61, Description = "Cylinder primitive, solid or hollow: a tube, a cup, a cover or a sealed can, with more walls inside it if wanted.")]
-public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote, IFollowingValues
+/// <summary>
+/// A primitive that may be hollow, the hollow Cylinder's way (v185), now the Box's and the Cone's as well (v194): a
+/// wall of constant thickness round a hollow, each end open or closed as Ends says, closed ends End Thickness thick (the
+/// wall's while nothing of its own is typed), and more walls inside it as rows, each a body of its own (see
+/// HollowWalls.cs for the rule). The same names in the same order on every one of them.
+/// </summary>
+public abstract class HollowPrimitiveFeature : PrimitiveFeature, IInnerWalls, IDialogNote, IFollowingValues
 {
-    [Prop("Diameter", Subtype = PropSubtype.Distance, Description = "The outside diameter, hollow or not.")] public Expr Diameter { get; set; } = "20 mm";
-    [Prop("Height", Subtype = PropSubtype.Distance)] public Expr Height { get; set; } = "30 mm";
-
-    // Hollow, the dome's way (same names, same order), with a choice of which ends are closed.
-    [Prop("Hollow", Order = 10, Description = "A wall of constant thickness round a hollow: a tube, or closed at one end or both as Ends says.")]
+    [Prop("Hollow", Order = 10, Description = "A wall of constant thickness round a hollow: open at both ends, or closed at one end or both as Ends says.")]
     public bool Hollow { get; set; }
-    [Prop("Wall Thickness", Subtype = PropSubtype.Distance, Order = 11, ShowIf = "Hollow", Description = "Measured in from the outside: Diameter stays the outside.")]
+    [Prop("Wall Thickness", Subtype = PropSubtype.Distance, Order = 11, ShowIf = "Hollow", Description = "Measured in from the outside, square to it: the sizes stay the outside's.")]
     public Expr WallThickness { get; set; } = "2 mm";
-    [Prop("Ends", Order = 12, ShowIf = "Hollow", Description = "Open Both: a tube. Closed Bottom: a cup (closed at the low end along the axis). Closed Top: a cover, as a hollow dome is. Closed Both: a sealed can, its hollow shut inside.")]
+    [Prop("Ends", Order = 12, ShowIf = "Hollow", Description = "Open Both: open at both ends (a tube). Closed Bottom: closed at the low end along the axis (a cup, a tray). Closed Top: closed at the high end (a cover, as a hollow dome is). Closed Both: sealed, its hollow shut inside. A cone's point closes its end whichever is chosen.")]
     public CylinderEnds Ends { get; set; } = CylinderEnds.OpenBoth;
 
     // End Thickness: how thick a closed end is, the outer wall's and every inner wall's alike. Whether it has a
@@ -604,6 +619,22 @@ public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
         }
     }
 
+    /// <summary>The hollow's inputs worked out: the wall, every closed end's own thickness if one was typed (null while it follows the wall), and the inner walls.</summary>
+    protected (double Wall, double? End, List<InnerWall> Inner) HollowInputs(EvalContext ctx)
+    {
+        double wall = ctx.Length(WallThickness, "Wall thickness");
+        // End Thickness of its own only when one was typed (EndFollows says, not the texts: see EndThickness).
+        double? end = Ends == CylinderEnds.OpenBoth || EndFollows ? null : ctx.Length(EndOwn, "End thickness");
+        return (wall, end, InnerWallList.Parse(InnerWalls));
+    }
+}
+
+[Feature("cylinder", "Cylinder", Category = "Create", Icon = "cylinder", Order = 61, Description = "Cylinder primitive, solid or hollow: a tube, a cup, a cover or a sealed can, with more walls inside it if wanted.")]
+public sealed class CylinderFeature : HollowPrimitiveFeature
+{
+    [Prop("Diameter", Subtype = PropSubtype.Distance, Description = "The outside diameter, hollow or not.")] public Expr Diameter { get; set; } = "20 mm";
+    [Prop("Height", Subtype = PropSubtype.Distance)] public Expr Height { get; set; } = "30 mm";
+
     public override void Evaluate(EvalContext ctx)
     {
         var f = Placement(ctx);
@@ -612,10 +643,8 @@ public sealed class CylinderFeature : PrimitiveFeature, IInnerWalls, IDialogNote
         // Negative height: start the cylinder |h| below the plane so it ends on it.
         var b = h < 0 ? f.Offset(h) : f;
         if (!Hollow) { ctx.ApplyOperation(ctx.Kernel.Cylinder(b, d / 2, Math.Abs(h)), Operation, TargetBodies); return; }
-        double wall = ctx.Length(WallThickness, "Wall thickness");
-        // End Thickness of its own only when one was typed (EndFollows says, not the texts: see EndThickness).
-        double? end = Ends == CylinderEnds.OpenBoth || EndFollows ? null : ctx.Length(EndOwn, "End thickness");
-        var walls = TubeGeometry.Plan(d / 2, Math.Abs(h), wall, Ends, end, InnerWallList.Parse(InnerWalls));
+        var (wall, end, inner) = HollowInputs(ctx);
+        var walls = TubeGeometry.Plan(d / 2, Math.Abs(h), wall, Ends, end, inner);
         InnerWallList.Apply(ctx, walls.Select(w => TubeGeometry.Build(ctx.Kernel, b, w)).ToList(), Operation, TargetBodies);
     }
 }
@@ -652,8 +681,8 @@ public sealed class TorusFeature : PrimitiveFeature
     }
 }
 
-[Feature("cone", "Cone", Category = "Create", Icon = "cone", Order = 66)]
-public sealed class ConeFeature : PrimitiveFeature
+[Feature("cone", "Cone", Category = "Create", Icon = "cone", Order = 66, Description = "Cone or truncated cone, solid or hollow (a wall the same thickness square to its slanted side all the way, with more walls inside it if wanted).")]
+public sealed class ConeFeature : HollowPrimitiveFeature
 {
     [Prop("Base Diameter", Subtype = PropSubtype.Distance)] public Expr BaseDiameter { get; set; } = "30 mm";
     [Prop("Top Diameter", Subtype = PropSubtype.Distance)] public Expr TopDiameter { get; set; } = "0 mm";
@@ -664,7 +693,11 @@ public sealed class ConeFeature : PrimitiveFeature
         var f = Placement(ctx);
         double r1 = ctx.Length(BaseDiameter) / 2, r2 = ctx.Length(TopDiameter) / 2, h = ctx.Length(Height);
         if (r1 < 0 || r2 < 0 || (r1 == 0 && r2 == 0) || h <= 0) throw new FeatureException("Cone needs a positive height and at least one non-zero diameter.");
-        ctx.ApplyOperation(ctx.Kernel.Cone(f, r1, r2, h), Operation, TargetBodies);
+        if (!Hollow) { ctx.ApplyOperation(ctx.Kernel.Cone(f, r1, r2, h), Operation, TargetBodies); return; }
+        var (wall, end, inner) = HollowInputs(ctx);
+        var cone = new ConeGeometry.Outline(r1, r2, h);
+        var walls = ConeGeometry.Plan(cone, wall, Ends, end, inner);
+        InnerWallList.Apply(ctx, walls.Select(x => ConeGeometry.Build(ctx.Kernel, f, cone, x)).ToList(), Operation, TargetBodies);
     }
 }
 

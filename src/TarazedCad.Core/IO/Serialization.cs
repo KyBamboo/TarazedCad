@@ -173,7 +173,7 @@ internal sealed class TopoRefConverter : JsonConverter<TopoRef>
 {
     public override TopoRef Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o)
     {
-        var kind = TopoKind.Face; int index = -1; Vec3d hint = default, dir = default;
+        var kind = TopoKind.Face; int index = -1; Vec3d hint = default, dir = default; string? named = null;
         if (r.TokenType != JsonTokenType.StartObject) throw new JsonException("Expected TopoRef object.");
         while (r.Read() && r.TokenType != JsonTokenType.EndObject)
         {
@@ -184,10 +184,11 @@ internal sealed class TopoRefConverter : JsonConverter<TopoRef>
                 case "i": index = r.GetInt32(); break;
                 case "h": { var a = Vec2dConverter.ReadArray(ref r, 3); hint = new Vec3d(a[0], a[1], a[2]); break; }
                 case "d": { var a = Vec2dConverter.ReadArray(ref r, 3); dir = new Vec3d(a[0], a[1], a[2]); break; }
+                case "n": named = r.GetString(); break;
                 default: r.Skip(); break;
             }
         }
-        return new TopoRef(kind, index, hint, dir);
+        return new TopoRef(kind, index, hint, dir) { Name = named };
     }
 
     public override void Write(Utf8JsonWriter w, TopoRef v, JsonSerializerOptions o)
@@ -197,6 +198,8 @@ internal sealed class TopoRefConverter : JsonConverter<TopoRef>
         w.WriteNumber("i", v.Index);
         w.WritePropertyName("h"); w.WriteStartArray(); w.WriteNumberValue(v.Hint.X); w.WriteNumberValue(v.Hint.Y); w.WriteNumberValue(v.Hint.Z); w.WriteEndArray();
         w.WritePropertyName("d"); w.WriteStartArray(); w.WriteNumberValue(v.HintDir.X); w.WriteNumberValue(v.HintDir.Y); w.WriteNumberValue(v.HintDir.Z); w.WriteEndArray();
+        // The face's or edge's name (v194), only when it has one: a design without names is written as before.
+        if (v.Name != null) w.WriteString("n", v.Name);
         w.WriteEndObject();
     }
 }

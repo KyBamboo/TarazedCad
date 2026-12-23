@@ -39,8 +39,15 @@ public sealed class Selection
     public bool Contains(SelItem item) => _items.Any(i => i.SameTarget(item));
 
     // Set replaces the selection (always raising Changed); Add ignores an item already selected (by SameTarget).
-    public void Set(params SelItem[] items) { _items.Clear(); _items.AddRange(items); Active = items.LastOrDefault(); Changed?.Invoke(); }
-    public void Add(SelItem item) { if (Contains(item)) return; _items.Add(item); Active = item; Changed?.Invoke(); }
+    public void Set(params SelItem[] items) { _items.Clear(); _items.AddRange(items.Select(Name)); Active = _items.LastOrDefault(); Changed?.Invoke(); }
+    public void Add(SelItem item) { if (Contains(item)) return; item = Name(item); _items.Add(item); Active = item; Changed?.Invoke(); }
+
+    /// <summary>
+    /// Gives a face or edge picked the name it has on its body (v194; set by the session, see Eval.TopoNames), so the
+    /// features made from the selection find it again by name after a change further back. Null: items as given.
+    /// </summary>
+    public Func<SelItem, SelItem>? Namer { get; set; }
+    private SelItem Name(SelItem item) => Namer?.Invoke(item) ?? item;
     public void Remove(SelItem item) { _items.RemoveAll(i => i.SameTarget(item)); if (Active != null && Active.SameTarget(item)) Active = _items.LastOrDefault(); Changed?.Invoke(); }
     public void Toggle(SelItem item) { if (Contains(item)) Remove(item); else Add(item); }
     public void Clear() { if (_items.Count == 0) return; _items.Clear(); Active = null; Changed?.Invoke(); }

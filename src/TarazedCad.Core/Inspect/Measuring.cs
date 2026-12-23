@@ -79,6 +79,70 @@ public static class Measuring
         return text;
     }
 
+    /// <summary>
+    /// One selected edge or sketch curve in words, for the view's corner: "Length 34.380 mm", and for a circle or an arc
+    /// its diameter as well ("Length 31.416 mm  diameter 20.000 mm"), with "≈" where the length is only as good as the
+    /// drawn line (a spline, an ellipse). Null for anything else, or for something that is gone.
+    /// </summary>
+    /// <remarks>A body's straight and round edges are measured exactly whatever the display mesh's fineness (<see cref="LengthOf"/>).</remarks>
+    public static string? DescribeOne(CadSession s, SelItem item, string lengthUnit)
+    {
+        string Length(double mm) => TarazedCad.Util.Units.Format(mm, lengthUnit, Expressions.UnitText.Decimals(lengthUnit) + 1);
+        string Say(double length, bool exact, double? diameter) =>
+            $"Length {(exact ? "" : "≈ ")}{Length(length)}" + (diameter is { } d ? $"  diameter {Length(d)}" : "");
+        switch (item.Kind)
+        {
+            case SelKind.Edge:
+            {
+                var body = s.State.Body(item.Key);
+                if (body == null) return null;
+                var mesh = body.Mesh(s.Kernel, s.Evaluator.Tessellation);
+                if (item.Index < 0 || item.Index >= mesh.Edges.Count) return null;
+                var e = mesh.Edges[item.Index];
+                if (e.Points.Count < 2) return null;
+                var (length, exact) = LengthOf(e);
+                return Say(length, exact, e.Kind == CurveKind.Circle && e.Radius > 0 ? 2 * e.Radius : null);
+            }
+            case SelKind.SketchCurve:
+            {
+                if (!s.State.Sketches.TryGetValue(item.Key, out var sketch)) return null;
+                var model = s.ActiveSketchId == item.Key && s.ActiveSketch is { } active ? active.Model : sketch.Model;
+                if (model.Curves.FirstOrDefault(x => x.Id == item.Index) is not { } curve) return null;
+                var c = model.ToCurve2d(curve);
+                return c switch
+                {
+                    LineSeg2d line => Say(line.Length, true, null),
+                    ArcSeg2d arc => Say(arc.Length, true, 2 * arc.Radius),
+                    CircleSeg2d circle => Say(circle.Length, true, 2 * circle.Radius),
+                    _ => Say(c.Length, false, null),
+                };
+            }
+            default: return null;
+        }
+    }
+
+    /// <summary>
+    /// A body's edge's length: a straight one end to end, a round one by its radius and the angle it turns through (the
+    /// angles its drawn points, which lie on the true circle, step through about the centre), both exact (true); any
+    /// other by its drawn line (false).
+    /// </summary>
+    public static (double Length, bool Exact) LengthOf(MeshEdge e)
+    {
+        if (e.Points.Count < 2) return (0, true);
+        if (e.Kind == CurveKind.Line) return (Vec3d.Distance(e.Points[0], e.Points[^1]), true);
+        if (e.Kind == CurveKind.Circle && e.Radius > 0)
+        {
+            double turned = 0;
+            for (int i = 1; i < e.Points.Count; i++)
+            {
+                Vec3d a = e.Points[i - 1] - e.Origin, b = e.Points[i] - e.Origin;
+                turned += Math.Atan2(Vec3d.Cross(a, b).Length, Vec3d.Dot(a, b));
+            }
+            return (turned * e.Radius, true);
+        }
+        return (e.Length(), false);
+    }
+
     // ---- what is measured to ----
 
     private sealed class Thing

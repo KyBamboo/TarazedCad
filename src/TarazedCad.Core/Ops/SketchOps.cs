@@ -599,14 +599,16 @@ public static class SketchProjection
         var frame = s.State.Sketches.TryGetValue(sk.Id, out var ev) ? ev.Frame : Frame3d.XY;
         var ectx = new EvalContext(s.Kernel, s.Doc, s.State, sk, s.Result!.Parameters, s.Evaluator.Tessellation);
         int added = 0;
-        foreach (var (bodyKey, edge, topo) in edges)
+        foreach (var (bodyKey, edge, picked) in edges)
         {
-            if (sk.Projections.Any(l => l.Source.BodyKey == bodyKey && l.Source.Topo.Equals(topo))) continue;
+            if (sk.Projections.Any(l => l.Source.BodyKey == bodyKey && (l.Source.Topo with { Name = null }).Equals(picked with { Name = null }))) continue;
             var body = s.State.Body(bodyKey);
             if (body == null) continue;
             var mesh = ectx.MeshOf(body);
             // Unsigned compare: one test rejects both negative and too-large indices.
             if ((uint)edge >= (uint)mesh.Edges.Count) continue;
+            // The edge's name with it (v194), so the curves follow that edge after a change further back.
+            var topo = picked.Name != null ? picked : picked with { Name = TopoNames.Of(body, TopoKind.Edge, edge, s.Kernel, s.Evaluator.Tessellation) };
             var curves = SketchFeature.ProjectEdge(mesh.Edges[edge], ectx.ComponentToWorld(body.ComponentId), frame);
             if (curves.Count == 0) continue;
             // The link remembers which body edge the new curves came from, so re-evaluation can move them when the
@@ -624,7 +626,8 @@ public static class SketchProjection
     /// </summary>
     public static List<int> EnsureProjected(CadSession s, SketchFeature sk, string bodyKey, int edge, TopoRef topo)
     {
-        ProjectionLink? Link() => sk.Projections.FirstOrDefault(l => l.Source.BodyKey == bodyKey && l.Source.Topo.Equals(topo));
+        // The same edge whether or not either was given its name (Project names the edges it links).
+        ProjectionLink? Link() => sk.Projections.FirstOrDefault(l => l.Source.BodyKey == bodyKey && (l.Source.Topo with { Name = null }).Equals(topo with { Name = null }));
         if (Link() == null) Project(s, sk, new[] { (bodyKey, edge, topo) });
         return Link()?.CurveIds.Where(sk.Model.IsCurve).ToList() ?? new List<int>();
     }

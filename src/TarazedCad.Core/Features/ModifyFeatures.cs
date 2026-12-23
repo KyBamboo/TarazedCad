@@ -31,6 +31,8 @@ public abstract class EdgeFeature : Feature
             if (body.Shape == null) throw new FeatureException($"{ctx.BodyName(body)} is a reference body and cannot be modified.");
             var idx = ctx.ResolveTopos(g.Key, g.Select(e => e.Topo));
             if (TangentChain) idx = ExpandTangentChain(ctx.MeshOf(body), idx);
+            // The faces made named after the edges they replace (v194): a later pick on a round's face is found again.
+            ctx.NameSources = TopoNames.Blended(Id, ctx.MeshOf(body), idx);
             yield return (body, idx);
         }
     }

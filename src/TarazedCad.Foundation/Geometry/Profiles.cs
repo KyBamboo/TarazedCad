@@ -10,6 +10,16 @@ public sealed class Loop2d
     [JsonConstructor] public Loop2d(List<Curve2d> segments) { Segments = segments; }
     public Loop2d(params Curve2d[] segments) { Segments = segments.ToList(); }
 
+    /// <summary>
+    /// For a loop found in a sketch: the id of the sketch curve each segment is a piece of, in the same order as
+    /// <see cref="Segments"/> (v194). A profile is then known again by the curves around it, whatever else is drawn
+    /// in the sketch later; and an extrude's side faces are named after them. Null for loops made otherwise.
+    /// </summary>
+    [JsonIgnore] public IReadOnlyList<int>? CurveIds { get; init; }
+
+    /// <summary>The distinct ids of the sketch curves around this loop, in increasing order (empty without ids).</summary>
+    public IReadOnlyList<int> CurveIdSet() => CurveIds == null ? Array.Empty<int>() : CurveIds.Distinct().OrderBy(i => i).ToList();
+
     /// <summary>Tessellated closed polygon (no repeated closing vertex).</summary>
     public List<Vec2d> ToPolygon(double chordTol = 0.01)
     {
@@ -32,8 +42,8 @@ public sealed class Loop2d
     /// <summary>
     /// Opposite winding: segment order reversed and each segment reversed, so the chain stays head to tail.
     /// </summary>
-    public Loop2d Reversed() => new(Enumerable.Reverse(Segments).Select(s => s.Reversed()).ToList());
-    public Loop2d Transformed(Func<Vec2d, Vec2d> map) => new(Segments.Select(s => s.Transformed(map)).ToList());
+    public Loop2d Reversed() => new(Enumerable.Reverse(Segments).Select(s => s.Reversed()).ToList()) { CurveIds = CurveIds?.Reverse().ToList() };
+    public Loop2d Transformed(Func<Vec2d, Vec2d> map) => new(Segments.Select(s => s.Transformed(map)).ToList()) { CurveIds = CurveIds };
 
     /// <summary>Checks that each segment's end meets the next segment's start.</summary>
     public bool IsClosedChain(double tol = 1e-6)

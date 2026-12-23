@@ -725,10 +725,40 @@ internal static class PlaneSplit
                 for (double step = extent * 1e-2; step > extent * 1e-7; step *= 0.25)
                 {
                     var uv = at + left * step;
-                    if (Inside(polygon, uv) && (avoid == null || !avoid(s.At(uv.X, uv.Y)))) return s.At(uv.X, uv.Y);
+                    if (Inside(polygon, uv) && Clear(polygon, uv) > 1e-3 * step && (avoid == null || !avoid(s.At(uv.X, uv.Y)))) return s.At(uv.X, uv.Y);
                 }
             }
         throw NotYet("no point could be found inside a piece of a face");
+    }
+
+    /// <summary>
+    /// How far p lies from the nearest of the chords' curves, on the map. A step that comes to rest on the outline
+    /// (or a hair from it) has found no point inside the region: on the outline itself "inside" is decided by the
+    /// last digits, and the point is no help to the questions it is asked for (is this piece in that face of the
+    /// other body, whose rim is the same curve?). A face whose map is stretched (a side of a block made by drawing
+    /// a 100 mm line along: one unit of u is the whole line, one of v a millimetre) is stepped across in units of
+    /// the map, and the first step across a hole 4 mm wide, a hundredth of the 4 units the hole spans in v, was
+    /// 0.04 in u: the hole's width exactly. It came to rest on the far side of the hole's rim, at the rim's
+    /// corner, and was taken for inside or not by the last digits of how the block was turned: the disc cut out
+    /// of the face was then kept or dropped by chance (v194; holes in the far side of a turned block).
+    /// </summary>
+    internal static double Clear(List<Chord> chords, Vec2d p)
+    {
+        double nearest = double.MaxValue;
+        foreach (var c in chords) nearest = Math.Min(nearest, FromCurve(c.A, c.B, c.Pc, c.Ta, c.Tb, c.Bulge, p, 0));
+        return nearest;
+    }
+
+    /// <summary>How far p lies from the curve the chord a–b stands for: the chord halved where p is closer to it than the curve bulges, as in <see cref="Subtended"/>; otherwise the distance to the chord less the bulge (never more than the truth).</summary>
+    private static double FromCurve(Vec2d a, Vec2d b, Curve2? pc, double ta, double tb, double bulge, Vec2d p, int depth)
+    {
+        if (pc != null && bulge > 0 && depth < 40 && FromSegment(p, a, b) <= 2 * bulge)
+        {
+            double tm = 0.5 * (ta + tb);
+            var m = pc.At(tm);
+            return Math.Min(FromCurve(a, m, pc, ta, tm, BulgeOf(pc, ta, tm, a, m), p, depth + 1), FromCurve(m, b, pc, tm, tb, BulgeOf(pc, tm, tb, m, b), p, depth + 1));
+        }
+        return Math.Max(0, FromSegment(p, a, b) - bulge);
     }
 
     /// <summary>Chains edges that meet end to end into closed loops, each edge with the direction the loop runs along it.</summary>

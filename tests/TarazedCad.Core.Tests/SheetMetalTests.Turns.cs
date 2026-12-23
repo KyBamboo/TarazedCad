@@ -38,8 +38,9 @@ public static partial class SheetMetalTests
     private static Mat4d TurnBy(char axis, double deg, Vec3d pivot) => Mat4d.RotateAbout(pivot, AxisOf(axis), deg * Math.PI / 180);
 
     private static string Mm(double v) => v.ToString("R", CultureInfo.InvariantCulture) + " mm";
-    private static void AddDeg(CadSession s, string name, double deg) => Ok(s.Call("param.add", A(("name", name), ("expression", $"{deg} deg"), ("unit", "Angle"))), s);
-    private static void SetDeg(CadSession s, string name, double deg) => Ok(s.Call("param.set", A(("name", name), ("expression", $"{deg} deg"))), s);
+    private static string Deg(double deg) => deg.ToString("R", CultureInfo.InvariantCulture) + " deg";
+    private static void AddDeg(CadSession s, string name, double deg) => Ok(s.Call("param.add", A(("name", name), ("expression", Deg(deg)), ("unit", "Angle"))), s);
+    private static void SetDeg(CadSession s, string name, double deg) => Ok(s.Call("param.set", A(("name", name), ("expression", Deg(deg)))), s);
     private static List<string> Solids(CadSession s) => s.State.Bodies.Where(b => b.Shape != null).Select(b => b.Key).ToList();
 
     /// <summary>A Move turning bodies by <paramref name="angle"/> about <paramref name="axis"/> through <paramref name="origin"/> (and carrying them by dy); a copy if asked.</summary>
@@ -170,45 +171,51 @@ public static partial class SheetMetalTests
     /// axes it had turned on with the block (<see cref="SketchAxesTurnAlong"/>), where the part built at the new angle
     /// from scratch has them.
     /// </summary>
-    /// <summary>
-    /// Cuts the Tarazed kernel alone refuses in words here (v193): holes in the far side of a block turned 180° and then
-    /// to 30° or 90° ("cannot combine these bodies yet: more than two faces are left meeting in one edge"; the holes'
-    /// ends lie on the block's other face). OpenCascade makes them, the same as the part turned on, so the face is the
-    /// right one; the cut is a kernel item on the to-do list. Held as refusals, so that the day the kernel makes them
-    /// this list is seen to be out of date.
-    /// </summary>
-    private static readonly HashSet<string> TarazedAloneRefuses = new() { "X far side 180 30", "X far side 180 90", "Y far side 180 30" };
-
     [Test]
-    public static void SketchesOnATurnedBlocksFacesKeepToThem() => Kernels.ForEach((s, kernel) =>
+    public static void SketchesOnATurnedBlocksFacesKeepToThem() => Kernels.ForEach((s, kernel) => EveryTurnedBlock(s, kernel, 0));
+
+    /// <summary>
+    /// The same, every angle moved by a hair: 1e-13° up to 1e-7°, both ways. Through holes in the far side were made
+    /// or refused by the last digits of the turn on the Tarazed kernel alone (v193, found when GitHub's Windows
+    /// machine, whose sine and cosine round otherwise, refused one that Linux made): a test point of the disc cut out
+    /// of the face came to rest on the hole's rim (the Tarazed kernel's PlaneSplit.Clear). Every
+    /// case must now be made and come out as the part built otherwise. Asked for with TARAZEDCAD_TURN_NUDGES=1
+    /// (eight times the plain test's time).
+    /// </summary>
+    [Test]
+    public static void TurnedBlocksFacesKeepToThemByAHair()
+    {
+        if (Environment.GetEnvironmentVariable("TARAZEDCAD_TURN_NUDGES") != "1") { Assert.Skip("set TARAZEDCAD_TURN_NUDGES=1 (eight times the plain test)"); return; }
+        Kernels.ForEach((s, kernel) =>
+        {
+            foreach (double nudge in new[] { 1e-13, -1e-13, 1e-11, -1e-11, 1e-9, -1e-9, 1e-7, -1e-7 })
+                EveryTurnedBlock(s, kernel, nudge);
+        });
+    }
+
+    /// <summary>Every axis, face and change of turn, each angle moved by <paramref name="nudge"/>° (see <see cref="SketchesOnATurnedBlocksFacesKeepToThem"/>).</summary>
+    private static void EveryTurnedBlock(CadSession s, string kernel, double nudge)
     {
         foreach (char axis in "XYZ")
             foreach (var face in BlockFaces)
                 foreach (var (from, changes) in TurnChanges)
                 {
                     s.New();
-                    TurnedBlockWithHoles(s, axis, face, from, 0);
+                    TurnedBlockWithHoles(s, axis, face, from + nudge, 0);
                     foreach (double to in changes)
                     {
-                        string what = $"holes in the {face.Name} of a block turned {from}° about {axis}, then {to}°";
-                        SetDeg(s, "a", to);
-                        if (kernel == "tarazed-only" && TarazedAloneRefuses.Contains($"{axis} {face.Name} {from} {to}"))
-                        {
-                            var holes = s.Doc.Features.Single(f => f.Name == $"Holes in the {face.Name}");
-                            Assert.True(holes.Health == FeatureHealth.Error && holes.HealthMessage!.Contains("cannot combine these bodies yet"),
-                                $"{what}: refused in words on the Tarazed kernel alone (still?): {holes.Health} {holes.HealthMessage}");
-                            continue;
-                        }
+                        string what = $"holes in the {face.Name} of a block turned {from + nudge:R}° about {axis}, then {to + nudge:R}°";
+                        SetDeg(s, "a", to + nudge);
                         using var fresh = new CadSession(Fresh(kernel));
-                        TurnedBlockWithHoles(fresh, axis, face, from, to - from);
+                        TurnedBlockWithHoles(fresh, axis, face, from + nudge, to - from);
                         SameAs(s, fresh, kernel, what);
                         if (!SketchAxesTurnAlong(axis, face.Normal, from, to)) continue;
                         using var there = new CadSession(Fresh(kernel));
-                        TurnedBlockWithHoles(there, axis, face, to, 0);
+                        TurnedBlockWithHoles(there, axis, face, to + nudge, 0);
                         SameAs(s, there, kernel, what + ", against the block built at that angle");
                     }
                 }
-    });
+    }
 
     /// <summary>
     /// How the block had been turned when its far side was picked is saved with the design: saved, opened, then the turn

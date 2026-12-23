@@ -89,6 +89,12 @@ public sealed class ViewCube
     /// Draws the cube in the top-right corner of <paramref name="area"/> (toolkit pixels) and returns what the user
     /// did: an eye direction to turn to, a full rotation (arrows), an orbit drag delta, or Home.
     /// </summary>
+    /// <summary>
+    /// The corner the cube took when last drawn (cube, ring, arrows and home button), in toolkit pixels: dialogs and cards
+    /// keep off it (<see cref="Rect.KeptOff"/>). Empty before the first frame.
+    /// </summary>
+    public Rect Corner { get; private set; }
+
     public ViewCubeAction Draw(Ui ui, ViewCamera cam, Rect area)
     {
         var p = ui.P; var t = ui.Theme;
@@ -396,6 +402,7 @@ public sealed class ViewCube
         // Block the cube's area (with the arrows and home button) at layer 30, so the viewport below ignores the mouse
         // there from the next frame on.
         ui.Block(cornerRect, 30);
+        Corner = cornerRect;
         ui.Layer = prevLayer;
 
         Quatd? rotation = turnBack is { } tb && turnUp is { } tu ? ViewCamera.LookRotation(tb, tu) : null;

@@ -434,7 +434,7 @@ public sealed partial class Workbench
         else if (View3D != null) View3D.Draw(center);
         else Ui.P.GradientRect(center, t.ViewTop, t.ViewBottom);
         // The feature dialog floats over the viewport (layer 50), so it is drawn after it.
-        if (Workspace == Workspace.Design && mainPanel == null) Dialog.Draw(center);
+        if (Workspace == Workspace.Design && mainPanel == null) Dialog.Draw(center, View3D?.CubeCorner ?? Rect.Empty);
 
         if (addon != null)
         {
@@ -727,7 +727,9 @@ public sealed partial class Workbench
         float maxW = Math.Min(area.W - 40, 620);
         while (line.Length > 8 && p.MeasureText(line, FontSize.Small).X > maxW - 16) line = line[..^4] + "…";
         float w = p.MeasureText(line, FontSize.Small).X + 16;
-        var r = new Rect(area.X + (area.W - w) / 2, area.Y + 8, w, 20);
+        // At the top middle; moved aside off an open feature dialog and off the view cube, so it is never under them.
+        var r = new Rect(area.X + (area.W - w) / 2, area.Y + 8, w, 20)
+            .KeptOff(Dialog.Session != null ? Dialog.Rect : Rect.Empty, area).KeptOff(View3D?.CubeCorner ?? Rect.Empty, area);
         p.FillRoundRect(r, 5, t.FloatingPanel.WithAlpha((int)(215 * alpha)));
         p.TextIn(line, r, t.TextDim.WithAlpha((int)(255 * alpha)), HAlign.Center, FontSize.Small);
         RequestRedraw();

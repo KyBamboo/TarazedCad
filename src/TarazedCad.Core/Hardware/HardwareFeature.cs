@@ -211,7 +211,7 @@ public sealed class HardwareFeature : Feature, IPropChoices, IDialogNote
             var body = ctx.Body(r.BodyKey);
             var mesh = ctx.MeshOf(body);
             var w = ctx.ComponentToWorld(body.ComponentId);
-            var idx = TopoResolver.Resolve(mesh, r.Topo);
+            var idx = ctx.FindTopo(body, r.Topo);
             if (idx >= 0 && idx < mesh.Faces.Count && mesh.Faces[idx].Kind == SurfaceKind.Plane)
             {
                 var f = FacePlacement.PlanarFace(ctx, r);

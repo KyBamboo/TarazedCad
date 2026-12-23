@@ -841,9 +841,10 @@ public sealed class SketchToolController
         var view = p.CurrentClip;
         var at = S(_promptAt);
         var home = new Vec2f(at.X - w / 2, at.Y - h / 2);
-        Rect Place(Vec2f off) => new(
+        // (Never over the view cube's corner: moved off it, to its left or below.)
+        Rect Place(Vec2f off) => new Rect(
             Math.Clamp(home.X + off.X, view.X + 4, Math.Max(view.X + 4, view.Right - w - 4)),
-            Math.Clamp(home.Y + off.Y, view.Y + 4, Math.Max(view.Y + 4, view.Bottom - h - 4)), w, h);
+            Math.Clamp(home.Y + off.Y, view.Y + 4, Math.Max(view.Y + 4, view.Bottom - h - 4)), w, h).KeptOff(_wb.View3D?.CubeCorner ?? Rect.Empty, view);
         var prev = ui.Layer; ui.Layer = 60;
         var box = Place(s_promptOffset);
         var field = new Rect(box.X + 78, box.Y + 3, box.W - 84, box.H - 6);

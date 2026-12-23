@@ -41,6 +41,7 @@ public sealed partial class CadSession : IDisposable
         Kernel = kernel;
         Evaluator = new Evaluator(kernel);
         Background = new BackgroundRecompute(this);
+        Selection.Namer = NamePicked;
         Doc = document ?? new Document();
         var json = Snapshot();
         var root = History.Append("New design", json, HistoryKind.Open, Doc.Features.Count);
@@ -82,6 +83,23 @@ public sealed partial class CadSession : IDisposable
     public EvalState InputState =>
         ActiveEdit is { IsOpen: true } edit && Result != null && Result.Before.TryGetValue(edit.Feature.Id, out var before) ? before : State;
     public Selection Selection { get; } = new();
+
+    /// <summary>
+    /// A face or edge picked, with the name it has on its body in the geometry picks are made on
+    /// (<see cref="InputState"/>), so what is made from it finds it again by name (Eval.TopoNames).
+    /// </summary>
+    private SelItem NamePicked(SelItem item)
+    {
+        if (item.Kind is not (SelKind.Face or SelKind.Edge) || item.Topo is not { Name: null } topo || topo.Index < 0) return item;
+        if (InputState.Body(item.Key) is not { Shape: not null } body) return item;
+        try
+        {
+            var name = TopoNames.Of(body, topo.Kind, topo.Index, Kernel, Evaluator.Tessellation);
+            return name == null ? item : item with { Topo = topo with { Name = name } };
+        }
+        // Naming never stops a pick: without a name it is found by where it was, as before.
+        catch (KernelException) { return item; }
+    }
     public UndoStack Undo { get; } = new();
     public HistoryStore History { get; } = new();
     public Journal Journal { get; } = new();

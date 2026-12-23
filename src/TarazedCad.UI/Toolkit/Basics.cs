@@ -29,6 +29,22 @@ public readonly struct Rect : IEquatable<Rect>
     public Rect Offset(float dx, float dy) => new(X + dx, Y + dy, W, H);
     public Rect WithHeight(float h) => new(X, Y, W, h);
     public Rect WithWidth(float w) => new(X, Y, w, H);
+    /// <summary>True when the two have some area in common (touching edges do not count).</summary>
+    public bool Overlaps(Rect o) => X < o.Right && o.X < Right && Y < o.Bottom && o.Y < Bottom;
+
+    /// <summary>
+    /// This box (a dialog, a card) moved off <paramref name="keep"/>, the view cube's corner, by the smaller of two
+    /// moves: to its left, where the box then still fits inside <paramref name="within"/>, or down below it. The box as
+    /// it is when it does not overlap, or when there is nothing to keep clear.
+    /// </summary>
+    public Rect KeptOff(Rect keep, Rect within, float gap = 8)
+    {
+        if (keep.IsEmpty || !Overlaps(keep)) return this;
+        float leftX = keep.X - gap - W, downY = keep.Bottom + gap;
+        bool leftFits = leftX >= within.X + 4;
+        return leftFits && X - leftX <= downY - Y ? new Rect(leftX, Y, W, H) : new Rect(X, downY, W, H);
+    }
+
     public Rect Intersect(Rect o)
     {
         var l = Math.Max(X, o.X); var t = Math.Max(Y, o.Y); var r = Math.Min(Right, o.Right); var b = Math.Min(Bottom, o.Bottom);

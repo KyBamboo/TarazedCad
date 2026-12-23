@@ -214,6 +214,8 @@ public sealed class ComponentFromBodiesFeature : Feature
                 SourceFaceColors = same ? b.SourceFaceColors : b.SourceFaceColorsMoved(m),
                 FacePaint = same ? b.FacePaint : b.FacePaintMoved(m), Placed = same ? b.Placed : m * b.Placed,
             };
+            // Moved as a whole into its new component's coordinates: its faces and edges keep their names (TopoNames).
+            moved.NameOrigin = new NameOrigin(b, Id, null, m);
             ctx.State.ReplaceBody(moved);
         }
     }

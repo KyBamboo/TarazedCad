@@ -22,8 +22,10 @@ internal sealed class DialogDriver : IDisposable
     public readonly Rect Screen = new(0, 0, 1440, 900);
 
     /// <param name="exact">The exact kernel (for what a mesh cannot do, such as laying sheet metal flat), else the mesh one.</param>
-    public DialogDriver(bool exact = false, IGeometryKernel? kernel = null)
+    /// <param name="screen">The window's size, if not 1440 × 900.</param>
+    public DialogDriver(bool exact = false, IGeometryKernel? kernel = null, Rect? screen = null)
     {
+        if (screen is { } sized) Screen = sized;
         Ui = new Ui(Painter, Theme.Light);
         Session = new CadSession(kernel ?? (exact ? KernelFactory.Create(KernelChoice.Auto, out _) : KernelFactory.CreateMeshKernel()));
         View = new View3DEditor(null, new RoutePipeDialogTests.NoGpu());

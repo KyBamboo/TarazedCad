@@ -38,6 +38,8 @@ public sealed class EvalBody
     public string CreatedBy { get; }
     /// <summary>Creation order across the timeline (used for default names Body1, Body2, ...).</summary>
     public int Order { get; }
+    /// <summary>How this body came to be, for naming its faces and edges (<see cref="TopoNames"/>); null where unknown.</summary>
+    internal NameOrigin? NameOrigin { get; set; }
     /// <summary>
     /// How the body has been moved as a whole since it was made (v193): the Moves and Copies, Aligns, Scales, pattern and
     /// mirror copies and moves into another component it has had, applied in turn; the identity for a body never moved.

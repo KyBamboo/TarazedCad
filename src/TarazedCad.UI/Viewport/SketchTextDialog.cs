@@ -165,7 +165,7 @@ public sealed class SketchTextDialog
         return _families = list;
     }
 
-    /// <summary>Draws the panel at the top right of the viewport; returns true while it is open.</summary>
+    /// <summary>Draws the panel at the top left of the viewport, never over the view cube; returns true while it is open.</summary>
     public bool Draw(Rect viewport)
     {
         var m = Model;
@@ -179,9 +179,10 @@ public sealed class SketchTextDialog
         // Height: title bar, 11 rows, the font note when there is one, and the button row.
         float h = 34 + 8 + rowH * 11 + (note != null ? 46 : 0) + 44;
         // Left side: the sketch palette and the ViewCube own the right side of the view in sketch mode.
-        var x = Math.Clamp(viewport.X + 16 + _offset.X, viewport.X + 4, viewport.Right - w - 4);
+        var x = Math.Clamp(viewport.X + 16 + _offset.X, viewport.X + 4, Math.Max(viewport.X + 4, viewport.Right - w - 4));
         var y = Math.Clamp(viewport.Y + 16 + _offset.Y, viewport.Y + 4, Math.Max(viewport.Y + 4, viewport.Bottom - h - 4));
-        Rect = new Rect(x, y, w, h);
+        // (In a narrow view, or dragged there, it is moved off the cube's corner.)
+        Rect = new Rect(x, y, w, h).KeptOff(_wb.View3D?.CubeCorner ?? Rect.Empty, viewport);
         ui.Block(Rect, 50);
         var prevLayer = ui.Layer; ui.Layer = 50;
         p.Shadow(Rect, 8, 16, th.Shadow);

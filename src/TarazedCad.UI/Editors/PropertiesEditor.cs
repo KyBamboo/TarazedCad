@@ -446,7 +446,10 @@ public sealed class PropertiesEditor : Editor
                     var f = mesh.Faces[sel.Index];
                     l.Label($"Type: {f.Kind}");
                     l.Label($"Area: {AreaText(mesh.FaceArea(sel.Index), s.Doc.DisplayLengthUnit)}");
-                    if (f.Kind != Geometry.SurfaceKind.Plane && f.Radius > 0) l.Label($"Radius: {Core.Expressions.UnitText.FormatExact(f.Radius, s.Doc.DisplayLengthUnit)}");
+                    // A cylinder or a ball by its diameter (as holes and shafts are called out); other round faces, whose
+                    // one radius is not the whole story (a cone's, a ring's), by that radius.
+                    if (f.Kind is Geometry.SurfaceKind.Cylinder or Geometry.SurfaceKind.Sphere && f.Radius > 0) l.Label($"Diameter: {Core.Expressions.UnitText.FormatExact(2 * f.Radius, s.Doc.DisplayLengthUnit)}");
+                    else if (f.Kind != Geometry.SurfaceKind.Plane && f.Radius > 0) l.Label($"Radius: {Core.Expressions.UnitText.FormatExact(f.Radius, s.Doc.DisplayLengthUnit)}");
                 }
             }
             if (sel.Kind == SelKind.Edge && sel.Index >= 0 && l.Panel("edge", "Edge", true, "line"))
@@ -456,8 +459,10 @@ public sealed class PropertiesEditor : Editor
                 {
                     var e = mesh.Edges[sel.Index];
                     l.Label($"Type: {e.Kind}");
-                    l.Label($"Length: {Core.Expressions.UnitText.FormatLength(e.Length(), s.Doc.DisplayLengthUnit)}");
-                    if (e.Kind == Geometry.CurveKind.Circle) l.Label($"Radius: {Core.Expressions.UnitText.FormatExact(e.Radius, s.Doc.DisplayLengthUnit)}");
+                    // (Straight and round edges exactly, not by their drawn line, which falls short on a circle.)
+                    var (length, exact) = Core.Inspect.Measuring.LengthOf(e);
+                    l.Label($"Length: {(exact ? "" : "≈ ")}{Core.Expressions.UnitText.FormatLength(length, s.Doc.DisplayLengthUnit)}");
+                    if (e.Kind == Geometry.CurveKind.Circle) l.Label($"Diameter: {Core.Expressions.UnitText.FormatExact(2 * e.Radius, s.Doc.DisplayLengthUnit)}");
                 }
             }
         }

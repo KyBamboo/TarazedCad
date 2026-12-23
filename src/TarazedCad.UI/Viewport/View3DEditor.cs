@@ -30,6 +30,8 @@ public sealed partial class View3DEditor : Editor
     private readonly IGpu _gpu;
     private ViewportRenderer? _renderer;
     private readonly ViewCube _cube = new();
+    /// <summary>The view cube's corner as last drawn: no dialog or card is put over it.</summary>
+    public Rect CubeCorner => _cube.Corner;
     /// <summary>The corner's view cube (for tests).</summary>
     internal ViewCube Cube => _cube;
     private readonly SketchOverlay _sketchOverlay = new();
@@ -335,6 +337,8 @@ public sealed partial class View3DEditor : Editor
     // ---------------- per-frame ----------------
 
     private List<BodyDraw> _bodies = new();
+    /// <summary>The bodies as last drawn (for tests: what is shown, and how see-through).</summary>
+    internal IReadOnlyList<BodyDraw> BodiesShown => _bodies;
     private List<GuideDraw> _guides = new();
 
     private IEnumerable<BodyDraw> VisibleBodies() => _bodies;
@@ -414,6 +418,8 @@ public sealed partial class View3DEditor : Editor
         foreach (var f in doc.Features.Take(doc.ActiveCount).Where(f => !f.Suppressed))
             foreach (var key in f.SeeThrough)
                 shownInside[key] = shownInside.TryGetValue(key, out var o) ? Math.Min(o, f.SeeThroughOpacity) : f.SeeThroughOpacity;
+        // The dialog's See through (while a hollow is being made): every body see-through, so every wall inside shows.
+        float seeThrough = Wb.Dialog.SeeingThrough ? Editors.FeatureDialog.SeeThroughOpacity : 1;
         foreach (var b in s.State.Bodies)
         {
             if (!ExportOp.BodyIsVisible(doc, b)) continue;
@@ -451,7 +457,7 @@ public sealed partial class View3DEditor : Editor
             list.Add(new BodyDraw
             {
                 Key = key, Mesh = mesh, World = pose.World(b.ComponentId), Material = material,
-                Opacity = Math.Min((float)(meta?.Opacity ?? 1), changedInside ? insideOpacity : 1), Selected = sel.Contains(new SelItem(SelKind.Body, key)),
+                Opacity = Math.Min(Math.Min((float)(meta?.Opacity ?? 1), changedInside ? insideOpacity : 1), seeThrough), Selected = sel.Contains(new SelItem(SelKind.Body, key)),
                 Hover = !picture && _hover?.Kind == SelKind.Body && _hover.Key == key,
                 SelectedFaces = selFaces, SelectedEdges = selEdges,
                 HoverFace = !picture && _hover?.Kind == SelKind.Face && _hover.Key == key ? _hover.Index : -1,
@@ -546,6 +552,8 @@ public sealed partial class View3DEditor : Editor
         foreach (var c in doc.Components) if (!c.Visible) sig += "|c:" + c.Id;
         // A feature's Show Inside changes how its body is drawn and nothing else (the evaluation is not run again).
         foreach (var f in doc.Features.Take(doc.ActiveCount)) if (!f.Suppressed) foreach (var key in f.SeeThrough) sig += "|in:" + key;
+        // The dialog's See through check box changes how every body is drawn and nothing else.
+        if (Wb.Dialog.SeeingThrough) sig += "|see-through";
         var section = Wb.Session.Doc.Section;
         sig += section.Enabled ? $"|sec:{section.Plane},{section.Origin},{section.Normal},{section.Offset:R},{section.Flip},{section.Caps}" : "|sec:off";
         if (sig != _drawSig) { _dirty = true; _drawSig = sig; }
@@ -656,8 +664,9 @@ public sealed partial class View3DEditor : Editor
     private Measurement? _measured;
 
     /// <summary>
-    /// While exactly two things are selected (bodies, faces, edges, sketch points and curves, planes, axes, in any
-    /// pairing), the shortest distance between them is written in the view's bottom right corner, as plain text with
+    /// With one edge or sketch curve selected, its length is written in the view's bottom right corner (a round one's
+    /// diameter as well; <see cref="Measuring.DescribeOne"/>). While exactly two things are selected (bodies, faces,
+    /// edges, sketch points and curves, planes, axes, in any pairing), the shortest distance between them is written there, as plain text with
     /// nothing behind it, and the nearest point of each is marked with the line between the two. It is worked out when
     /// the selection or the model changes, not every frame. Not while a command's dialog is open, where what is
     /// selected is the command's input.
@@ -666,6 +675,14 @@ public sealed partial class View3DEditor : Editor
     {
         var s = Wb.Session;
         var items = s.Selection.Items;
+        // One edge or sketch curve selected: its length (and a round one's diameter) in the same corner.
+        if (items.Count == 1 && Wb.Dialog.Session == null && Measuring.DescribeOne(s, items[0], s.Doc.DisplayLengthUnit) is { } one)
+        {
+            _measuredFor = null; _measured = null;
+            var oneSize = P.MeasureText(one, FontSize.Normal);
+            P.Text(one, r.Right - 16 - oneSize.X, r.Bottom - 14 - oneSize.Y, T.Text, FontSize.Normal);
+            return;
+        }
         if (items.Count != 2 || Wb.Dialog.Session != null || !Measuring.CanMeasure(items[0]) || !Measuring.CanMeasure(items[1]))
         {
             _measuredFor = null; _measured = null;

@@ -315,6 +315,14 @@ public enum TopoKind { Face, Edge, Vertex }
 /// </summary>
 public readonly record struct TopoRef(TopoKind Kind, int Index, Vec3d Hint, Vec3d HintDir)
 {
+    /// <summary>
+    /// The face's or edge's name when it was picked (v194): made from how the body came to be (which feature made the
+    /// face and from what: the sketch line an extrude's side came from, the edge a round replaced), so it is found again
+    /// by name however the body's faces and edges were numbered after a change further back (Core: TopoNames). Null
+    /// for picks without one (designs saved before, bodies whose faces have no names).
+    /// </summary>
+    public string? Name { get; init; }
+
     public static TopoRef Face(ShapeMesh m, int face) => new(TopoKind.Face, face, m.FaceCentroid(face), m.FaceNormal(face));
     public static TopoRef Edge(ShapeMesh m, int edge)
     {

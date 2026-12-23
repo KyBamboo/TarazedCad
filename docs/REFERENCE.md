@@ -439,6 +439,28 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   `ops.feature.cylinder(diameter="90 mm", height="60 mm", hollow=True, wall_thickness="4 mm", ends="ClosedBottom",
   end_thickness="6 mm", inner_walls="7 3; 5 2.5")`, `ops.feature.dome(diameter="110 mm", hollow=True,
   wall_thickness="4 mm", inner_walls="7 3; 6 2.5; 5 1.5")`. Exact on the Tarazed kernel and (faceted) on the mesh kernel.
+* **Box** and **Cone** (Create) may be hollow too (v194), with the Cylinder's rows and names: Hollow, Wall
+  Thickness, Ends, End Thickness (following the wall until one is typed) and Inner Walls, each wall a body of its own,
+  by the same rule for where a wall sits. A **hollow Box** has a wall the same thickness on all four sides, its
+  hollow a smaller box with the outside's square corners; its ends along the Axis are open or closed as a cylinder's
+  (a square tube, a tray, a lid, a sealed box), and an inner wall is a box inside the hollow with its gap clear on
+  every side. Wall Thickness must be less than half the narrower side; a wall's gap and thickness together less than
+  half the narrower side of the space it goes into. A **hollow Cone** (or truncated cone) has every surface its
+  slanted side moved in square to itself, so the wall and every gap are the same thickness all along the slant (not
+  a smaller radius); a surface that reaches the axis ends in a point of its own. A pointed end is closed by its point
+  whatever Ends says, and the walls' points stand one inside another there with their gaps between them; a flat end
+  is open or closed as a cylinder's. What does not fit is said with the most that does: Wall Thickness below how far
+  the side stands from the axis at the wide end, measured square to the side; at a small open end the same there
+  ("Wall Thickness must be less than 14.045 mm for the top to stay open (…), or close the top."); a hollow that would
+  come to its point before its closed end ("No room for a hollow: …"); an inner wall's gap and thickness against the
+  room at the wide end and at an open end. In a script: `ops.feature.box(length="80 mm", width="60 mm", height="40 mm",
+  hollow=True, wall_thickness="3 mm", ends="ClosedBottom", inner_walls="4 2")`, `ops.feature.cone(base_diameter="80 mm",
+  height="60 mm", hollow=True, wall_thickness="3 mm", inner_walls="4 2")`. A design saved before opens as it was.
+* **See through** (v194): while a hollow is being made or edited (a Cylinder, Box, Cone or Dome with Hollow on, or a
+  Shell), the dialog has a See through check box after its inputs. Ticked, every body is drawn see-through, so every
+  wall inside shows with its edges. The view only, for the time being: not an input of the feature, not kept in the
+  design, not undoable, and off again when the dialog closes. A check box alone (the toolkit has no slider). In a
+  script or the command search: `ops.dialog.see_through(on=True)` while such a dialog is open.
 * **Dome / Oval Dome** (Create): a hemisphere (Diameter) or a half-ellipsoid on an oval base (Length along X, Width
   along Y, Height), standing on its flat base. **Hollow** makes a shell with an open base, like a radome or a cover:
   the wall is the same Wall Thickness everywhere, measured along the surface normal (the inner surface is the true
@@ -1462,16 +1484,24 @@ times both devices and Auto's first render. Auto's tests inject device speeds in
 * **Configurations**: PNG batch export renders on the UI thread.
 * **Sketch solver**: splines support coincidence, point-on-curve and tangency at shared end points;
   equal/symmetric/midpoint do not apply to splines.
-* **Picked faces, edges and profiles** are found again after an edit by where they were (a face's middle and
-  normal, an edge's middle and direction, a profile's middle and area). A profile that moved unchanged keeps its
-  place in the sketch's list (ordered by position) and is taken from there (v193: before, the profile around the
-  point where it had been was taken, and a hole drawn on projected edges, its part moved further than the hole's
-  size, cut the part away round it instead). Edge Flange and Hem find their edges on their plate's side (v193, see
-  Edge Flange). Still found by where they were: a sketch's face and projected edges, the edges of a round or a
-  chamfer, the faces of a shell. After a move of more than about a quarter of the part's size they are lost and
-  the feature asks for them to be picked again. A sheet metal wall's projected outline was lost after a move of
-  only (8, 4) mm, so holes drawn on it lost their profiles (the edges of the wall's other face lie the thickness
-  away; not yet looked into).
+* **Picked faces, edges and profiles** keep to what was picked after a change further back (v194). A profile notes
+  the sketch curves around it and is found by them first: something drawn inside it later (a circle in its middle)
+  makes a hole in it rather than taking its place, as it did before (the extrude took the new circle and the part
+  became that circle). Every face and edge of a body has a name made from how the body came to be: an extrude's
+  side after the sketch curve it was swept from, its ends "start" and "end"; a round's or chamfer's faces after the
+  edges they replaced; a face carried through a later feature on the same surface keeps its name; several of one
+  name are told apart by their order, and among those the one still where the pick was is taken first; an edge is
+  named after the two faces it lies between. A pick keeps the name of what was picked, saved with the design, and is
+  found by it first, however far the part moved or grew and whatever the faces' and edges' numbers became (a box
+  made bigger keeps its corner's bevel; before, a move of more than about a quarter of the part's size lost it).
+  Where the name is gone, the pick is found by where it was, as before, and where the one found there is not of the
+  same faces the feature says so ("A selected edge of Body1 is not there any more; the edge now where it was is
+  used."), so another edge is never taken without a word. Still found only by where they were: picks in designs
+  saved before v194 (until picked again), a thread's cylinder, faces as configurations list them, and faces made by
+  features that give no names of their own (revolve, sweep, loft, shell, primitives: the feature's new faces, told
+  apart by their order, the one still in its place first). Edge Flange and Hem find their edges on their plate's side
+  (v193, see Edge Flange). A sheet metal wall's projected outline was lost after a move of only (8, 4) mm, so holes
+  drawn on it lost their profiles (the edges of the wall's other face lie the thickness away; not yet looked into).
 
 ## Repository layout
 

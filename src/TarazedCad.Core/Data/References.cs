@@ -101,6 +101,19 @@ public sealed record ProfileRef(string SketchId, int Region, Vec2d Hint, double 
     /// </summary>
     public int TextId { get; init; }
 
+    /// <summary>
+    /// The ids of the sketch curves around the region's outside when it was picked, in increasing order (v194): the
+    /// region is found again by them first, so something drawn inside it later (a circle in its middle, whose centre
+    /// is where the region's was) leaves the pick on the region around it, now with a hole, and does not hand it to
+    /// the new island. Null in designs saved before.
+    /// </summary>
+    public IReadOnlyList<int>? Curves { get; init; }
+
+    // Two references to the same region are equal whatever list objects hold their curve ids.
+    public bool Equals(ProfileRef? o) => o is not null && SketchId == o.SketchId && Region == o.Region && Hint.Equals(o.Hint) && Area.Equals(o.Area) && TextId == o.TextId
+        && (Curves == null ? o.Curves == null : o.Curves != null && Curves.SequenceEqual(o.Curves));
+    public override int GetHashCode() => HashCode.Combine(SketchId, Region, Hint, Area, TextId, Curves?.Count ?? -1);
+
     // 2^24 = 16 777 216: far above any real region count, so a SelItem index at or above it can only mean a text.
     /// <summary>Selection index used for a whole-text profile: <c>TextIndexBase + textId</c>.</summary>
     public const int TextIndexBase = 1 << 24;

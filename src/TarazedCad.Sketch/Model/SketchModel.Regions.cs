@@ -308,15 +308,19 @@ public sealed partial class SketchModel
         {
             if (visited[h0]) continue;
             var segs = new List<Curve2d>();
+            var ids = new List<int>();
             int h = h0, guard = 0;
             while (!visited[h] && guard++ <= nh)
             {
                 visited[h] = true;
                 segs.Add(HalfCurve(h));
+                ids.Add(live[h >> 1].CurveId);
                 h = Next(h);
             }
             if (h != h0) continue; // malformed cycle
-            var loop = new Loop2d(segs);
+            // Each segment keeps the id of the sketch curve it is a piece of: a profile is known again by the curves
+            // around it, and an extrude's side faces are named after them.
+            var loop = new Loop2d(segs) { CurveIds = ids };
             var area = loop.SignedArea(chord);
             if (Math.Abs(area) <= eps * eps) continue;
             if (area > 0) faces.Add((loop, area, Tail(h0)));
