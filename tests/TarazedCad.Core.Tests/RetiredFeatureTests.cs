@@ -38,12 +38,23 @@ public static class RetiredFeatureTests
         JsonNode.Parse(documentJson)!["Features"]!.AsArray().Where(f => f!["$type"]!.GetValue<string>().StartsWith("sheet_", StringComparison.Ordinal))
             .ToDictionary(f => f!["Id"]!.GetValue<string>(), f => f!);
 
-    /// <summary>Every input the old file had is in the new one with the same value (the new one may have more).</summary>
+    /// <summary>
+    /// Every input the old file had is in the new one with the same value (the new one may have more), all the way down:
+    /// a pick within a list may have more as well (v195: an old profile pick found exactly as it was made is filled in
+    /// with the sketch curves around it, "Curves"), but nothing it had may change or go.
+    /// </summary>
     private static void KeepsEveryOldInput(JsonNode before, JsonNode after, string id)
     {
         foreach (var (key, value) in before.AsObject())
-            Assert.True(JsonNode.DeepEquals(value, after[key]), $"{id}.{key}: {value?.ToJsonString()} became {after[key]?.ToJsonString() ?? "nothing"}");
+            Assert.True(Keeps(value, after[key]), $"{id}.{key}: {value?.ToJsonString()} became {after[key]?.ToJsonString() ?? "nothing"}");
     }
+
+    private static bool Keeps(JsonNode? before, JsonNode? after) => (before, after) switch
+    {
+        (JsonObject b, JsonObject a) => b.All(kv => a.ContainsKey(kv.Key) && Keeps(kv.Value, a[kv.Key])),
+        (JsonArray b, JsonArray a) => b.Count == a.Count && b.Zip(a).All(p => Keeps(p.First, p.Second)),
+        _ => JsonNode.DeepEquals(before, after),
+    };
 
     private static string DocumentJson(string apx)
     {

@@ -170,6 +170,8 @@ public sealed partial class CadSession : IDisposable
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Result = Evaluator.Evaluate(Doc);
+        // Old picks found exactly as they were made are filled in with what a pick keeps now (v194).
+        PickUpgrades.Apply(Doc, Result);
         _recomputeMs += clock.Elapsed.TotalMilliseconds; _recomputes++;
         Selection.Prune(Exists);
         Evaluated?.Invoke(Result);

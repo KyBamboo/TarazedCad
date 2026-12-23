@@ -45,6 +45,38 @@ public sealed class EvalContext
 
     public void Warning(string message) => _warnings.Add(message);
 
+    private readonly List<PickUpgrade> _upgrades = new();
+    /// <summary>Old picks of this feature found exactly as they were made, with what they lacked (<see cref="PickUpgrade"/>).</summary>
+    public IReadOnlyList<PickUpgrade> Upgrades => _upgrades;
+
+    /// <summary>
+    /// A profile pick without the sketch curves around it (made before v194) that found its region exactly as it was
+    /// picked (the same area, its point inside), or with something drawn inside it since (its outside enclosing
+    /// exactly the area picked, the point inside that): noted with that region's curves.
+    /// </summary>
+    private void NoteCurves(ProfileRef r, IReadOnlyList<Region2d> regions, int idx)
+    {
+        if (r.Curves != null || r.TextId != 0 || r.Area <= 0 || idx < 0 || idx >= regions.Count) return;
+        var region = regions[idx];
+        if (region.Outer.CurveIds == null) return;
+        bool asPicked = Math.Abs(region.Area() - r.Area) <= 1e-6 * r.Area && region.Contains(r.Hint);
+        bool around = Math.Abs(Math.Abs(region.Outer.SignedArea(0.001)) - r.Area) <= 1e-6 * r.Area && region.Outer.Contains(r.Hint);
+        if (asPicked || around) _upgrades.Add(new PickUpgrade(r, r with { Curves = region.Outer.CurveIdSet() }));
+    }
+
+    /// <summary>
+    /// A face or edge pick without a name (made before v194) found by where it was, exactly there (to a millionth of
+    /// the part's size, its direction too): noted with the name of the one found, where that name is its alone.
+    /// </summary>
+    private void NoteName(EvalBody body, TopoRef r, int idx)
+    {
+        if (r.Name != null || body.Shape == null) return;
+        if (TopoResolver.At(MeshOf(body), r, 1e-6) != idx) return;
+        var name = TopoNames.Of(body, r.Kind, idx, Kernel, Tessellation);
+        if (name == null || TopoNames.Find(body, r.Kind, name, Kernel, Tessellation) != idx) return;
+        _upgrades.Add(new PickUpgrade(new BodyTopoRef(body.Key, r), new BodyTopoRef(body.Key, r with { Name = name })));
+    }
+
     // ---------------- values ----------------
 
     // Expressions are evaluated before the timeline runs (ParameterTable.Build writes Value/Error onto each Expr), so
@@ -200,6 +232,7 @@ public sealed class EvalContext
                 }
                 var idx = MatchRegion(sk.Regions, r);
                 if (idx < 0) throw new FeatureException($"A profile of {Doc.FindFeature(group.Key)?.Name ?? group.Key} no longer exists. Re-select the profile.");
+                NoteCurves(r, sk.Regions, idx);
                 if (used.Add(idx)) regions.Add(sk.Regions[idx]);
             }
             result.Add(new PlanarProfile(sk.Frame, regions));
@@ -271,6 +304,11 @@ public sealed class EvalContext
         // took that whole region instead of the hole. (Found in v193: holes in a sheet metal plate, drawn on its
         // projected outline, and the plate moved by its sketch; the plate was cut away and only the holes' discs left.)
         if (r.Region >= 0 && r.Region < regions.Count && Math.Abs(regions[r.Region].Area() - r.Area) <= 1e-6 * Math.Max(r.Area, 1e-9) + 1e-12) return r.Region;
+        // A region whose outside encloses exactly the area picked, the picked point inside that outside: the region
+        // picked, with something drawn inside it since (a hole now, its point perhaps in the hole). Before the rule
+        // below, which takes the smallest region around the point: a square drawn in the middle of an extruded square
+        // in a design made before v194 (its pick noting no curves) took the new square, and the box became it.
+        if (r.TextId == 0 && r.Area > 0 && EnclosesPick(regions, r) is var around and >= 0) return around;
         // Geometry changed size (e.g. a dimension edit): fall back to the region containing the hint point,
         // preferring the smallest one (an island rather than the region around it).
         int best = -1; double bestArea = double.MaxValue;
@@ -280,6 +318,22 @@ public sealed class EvalContext
         // Last resort: a sketch with a single region (and a valid stored index, i.e. 0) keeps using it.
         if (r.Region >= 0 && r.Region < regions.Count && regions.Count == 1) return 0;
         return -1;
+    }
+
+    /// <summary>
+    /// The one region whose outside encloses exactly the area of a pick (to a millionth) with the picked point inside
+    /// that outside, or -1 (none, or more than one).
+    /// </summary>
+    private static int EnclosesPick(IReadOnlyList<Region2d> regions, ProfileRef r)
+    {
+        int found = -1;
+        for (int i = 0; i < regions.Count; i++)
+        {
+            if (Math.Abs(Math.Abs(regions[i].Outer.SignedArea(0.001)) - r.Area) > 1e-6 * r.Area || !regions[i].Outer.Contains(r.Hint)) continue;
+            if (found >= 0) return -1;
+            found = i;
+        }
+        return found;
     }
 
     /// <summary>Reference to region <paramref name="index"/> with the centroid and area hints <see cref="MatchRegion"/>
@@ -328,6 +382,7 @@ public sealed class EvalContext
     {
         var body = Body(bodyKey);
         var mesh = MeshOf(body);
+        var picked = r;
         // By its name first (v194): the face or edge so named is the one picked, wherever it is now and whatever its
         // number. Where the pick has no name (designs saved before), or the name is gone, as before.
         if (ByName(body, r) is var named and >= 0) return (body, mesh, named);
@@ -348,6 +403,8 @@ public sealed class EvalContext
         var count = r.Kind == TopoKind.Face ? mesh.Faces.Count : mesh.Edges.Count;
         if (idx < 0 || idx >= count) throw new FeatureException($"A selected {r.Kind.ToString().ToLowerInvariant()} of {BodyName(body)} can no longer be found. Re-select it.");
         NotFoundByName(body, r, idx);
+        // (Only a pick found where it was made: one carried along with its body by a move since is left as it is.)
+        if (picked == r) NoteName(body, picked, idx);
         return (body, mesh, idx);
     }
 
@@ -359,7 +416,7 @@ public sealed class EvalContext
     {
         if (ByName(body, r) is var named and >= 0) return named;
         int idx = TopoResolver.Resolve(MeshOf(body), r);
-        if (idx >= 0) NotFoundByName(body, r, idx);
+        if (idx >= 0) { NotFoundByName(body, r, idx); NoteName(body, r, idx); }
         return idx;
     }
 
@@ -406,6 +463,7 @@ public sealed class EvalContext
                 idx = TopoResolver.Resolve(mesh, r);
                 if (idx < 0) throw new FeatureException($"A selected {r.Kind.ToString().ToLowerInvariant()} of {BodyName(body)} can no longer be found. Re-select it.");
                 NotFoundByName(body, r, idx);
+                NoteName(body, r, idx);
             }
             if (!list.Contains(idx)) list.Add(idx);
         }

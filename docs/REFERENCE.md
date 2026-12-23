@@ -46,6 +46,10 @@ dotnet run --project src/TarazedCad.App -c Release              # interactive UI
 dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sample rocket
 ```
 
+* **Version**: the release number is `TarazedRelease` in `Directory.Build.props` (its tag on GitHub is `v<number>`);
+  `python3 tools/release_version.py 195` sets it for a release, before the release build. About shows "Version v195",
+  with "build" and the git commit the program was built from where the build had git (a build on GitHub: the public
+  repository's commit; the page, built from a copy of the source, shows the version alone).
 * **Icon**: `assets/icon` (`tarazedcad.ico`, PNGs, an SVG master) is drawn by `python tools/make_icon.py`; it is the
   `TarazedCad.exe` icon (Explorer, taskbar, title bar), the Linux window icon and the app-bar logo.
 * **Log**: started by double-click on Windows, TarazedCad writes `TarazedCad.log` next to `TarazedCad.exe`: the start-up

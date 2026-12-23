@@ -6,7 +6,21 @@ using TarazedCad.Kernel;
 namespace TarazedCad.Core.Eval;
 
 /// <summary>Per-feature evaluation outcome.</summary>
-public sealed record FeatureStatus(string FeatureId, FeatureHealth Health, string? Message, double Milliseconds, bool FromCache);
+public sealed record FeatureStatus(string FeatureId, FeatureHealth Health, string? Message, double Milliseconds, bool FromCache)
+{
+    /// <summary>Picks of this feature found exactly as they were made but without what a pick keeps now, with it filled
+    /// in (<see cref="PickUpgrade"/>); kept with the cached result, so a result from the cache brings them too.</summary>
+    public IReadOnlyList<PickUpgrade>? Upgrades { get; init; }
+}
+
+/// <summary>
+/// A pick from a design made before v194 (a profile without the sketch curves around it, a face or edge without its
+/// name), found exactly where and as it was made, and the same pick with those filled in. The session writes it into
+/// the feature (<see cref="Session.CadSession.Recompute"/>), so later changes further back find it as a pick made now
+/// would be found, and do not fall back on where it was: a design started in v193 and changed in v194 (a square drawn
+/// in the middle of an extruded one: the old pick, found by where its middle was, took the new square).
+/// </summary>
+public sealed record PickUpgrade(object Old, object New);
 
 /// <summary>Result of a timeline evaluation.</summary>
 public sealed class EvalResult
@@ -158,6 +172,7 @@ public sealed class Evaluator
                     status = ctx.Warnings.Count > 0
                         ? new FeatureStatus(f.Id, FeatureHealth.Warning, string.Join(" ", ctx.Warnings), sw.Elapsed.TotalMilliseconds, false)
                         : new FeatureStatus(f.Id, FeatureHealth.Ok, null, sw.Elapsed.TotalMilliseconds, false);
+                    if (ctx.Upgrades.Count > 0) status = status with { Upgrades = ctx.Upgrades.ToList() };
                 }
                 catch (Exception e) when (e is FeatureException or KernelException or Expressions.ExpressionException or InvalidOperationException or ArgumentException)
                 {

@@ -876,7 +876,7 @@ public sealed partial class Workbench
         $"By {AboutInfo.Author}" + (AboutInfo.Contact.Length > 0 ? $"  ·  {AboutInfo.Contact}" : ""),
         "Free and open source (MIT licence).",
         "What you design is yours, for any use, commercial too.",
-        $"Build: {AboutInfo.Build}",
+        $"Version {AboutInfo.Version}" + (AboutInfo.Build.Length > 0 ? $"  ·  build {AboutInfo.Build}" : ""),
     };
 
     /// <summary>What a bug report needs (the geometry engine, the graphics, what it runs on): shown under Details.</summary>
@@ -1269,18 +1269,36 @@ public sealed partial class Workbench
             .OfType<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Desktop")?.Value ?? "";
         public static string Company => (Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyCompanyAttribute), false).FirstOrDefault() as System.Reflection.AssemblyCompanyAttribute)?.Company ?? "";
         public static string Copyright => (Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyCopyrightAttribute), false).FirstOrDefault() as System.Reflection.AssemblyCopyrightAttribute)?.Copyright ?? "";
+        private static string Informational => (Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).FirstOrDefault()
+            as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? "";
+
         /// <summary>
-        /// The git commit this build was made from (first 7 characters), read from the informational version
-        /// "1.0.0+&lt;commit&gt;" that the SDK stamps into the assembly; it matches the "Build:" line of VERSION.txt.
+        /// The release, "v195", as it is tagged on GitHub: the informational version "v&lt;release&gt;+&lt;commit&gt;" up to the
+        /// "+" (Directory.Build.props, TarazedRelease, which tools/release_version.py sets for each release).
+        /// </summary>
+        public static string Version
+        {
+            get
+            {
+                var v = Informational;
+                var plus = v.IndexOf('+');
+                var release = plus >= 0 ? v[..plus] : v;
+                return release.Length > 0 ? release : "unknown";
+            }
+        }
+
+        /// <summary>
+        /// The git commit this build was made from (first 7 characters), after the "+" the SDK adds; empty where the build
+        /// had no git (the page is built from a copy of the source). The desktop's matches VERSION.txt's "Build:" line,
+        /// a build on GitHub the public repository's commit.
         /// </summary>
         public static string Build
         {
             get
             {
-                var v = (Asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).FirstOrDefault()
-                    as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? "";
+                var v = Informational;
                 var plus = v.IndexOf('+');
-                return plus >= 0 && v.Length > plus + 1 ? v[(plus + 1)..Math.Min(v.Length, plus + 8)] : (v.Length > 0 ? v : "unknown");
+                return plus >= 0 && v.Length > plus + 1 ? v[(plus + 1)..Math.Min(v.Length, plus + 8)] : "";
             }
         }
     }

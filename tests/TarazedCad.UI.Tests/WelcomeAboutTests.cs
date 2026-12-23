@@ -339,7 +339,8 @@ public static class WelcomeAboutTests
         Assert.True(lines[1].StartsWith("By Kyle Tucker"), lines[1]);
         Assert.True(lines[2].Contains("MIT"), lines[2]);
         Assert.True(lines[3].Contains("design is yours") && lines[3].Contains("commercial"), lines[3]);
-        Assert.True(lines[4].StartsWith("Build:"), lines[4]);
+        // The release as tagged on GitHub (TarazedRelease), and the commit where the build had git.
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(lines[4], @"^Version v\d+(  ·  build [0-9a-f]{7})?$"), lines[4]);
         Assert.False(lines.Any(l => l.Contains("Geometry engine") || l.Contains(".NET")), "no technical lines in the short text");
         Assert.False(wb.AboutDetailsShown, "the details are hidden until asked for");
         var b = wb.AboutDetailsButton;
