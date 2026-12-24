@@ -38,15 +38,25 @@ public abstract class DomeFeatureBase : PrimitiveFeature, IInnerWalls, IDialogNo
         var notes = new List<string>();
         var walls = new List<Shape>();
         double depth = t;
+        // Each wall's surfaces (v196): the base it stands on, its outside and inside, a depth in from the dome's own.
+        var skins = new List<(double Out, double In)> { (0, t) };
         for (int i = 0; i < inner.Count; i++)
         {
             InnerWallList.Check(i + 1, inner[i], limit - depth, round ? InnerWallList.RoomInside(i + 1) : $"what is left of the {Mm(limit)} that a wall of this dome can lie inside it: the tightest radius of curvature");
             depth += inner[i].Gap;
+            skins.Add((depth, depth + inner[i].Thickness));
             walls.Add(DomeGeometry.InnerWall(ctx.Kernel, f, a, b, c, depth, inner[i].Thickness));
             depth += inner[i].Thickness;
         }
         walls.Insert(0, DomeGeometry.Build(ctx.Kernel, f, a, b, c, t, notes));
-        InnerWallList.Apply(ctx, walls, Operation, TargetBodies);
+        NamedSurface Skin(string name, double d) => new(name, false, p => Math.Abs(DomeGeometry.Depth(f, a, b, c, p) - d));
+        InnerWallList.Apply(ctx, walls, Operation, TargetBodies, skins.Select((s, i) =>
+        {
+            string w = WallNames.Of(i);
+            var list = new List<NamedSurface> { ToolNames.Level(w + "base", f, 0), Skin(w + "side", s.Out) };
+            if (s.In > s.Out) list.Add(Skin(w + "in:side", s.In));
+            return (IReadOnlyList<NamedSurface>)list;
+        }).ToList());
         foreach (var n in notes) ctx.Warning(n);
     }
 
@@ -125,6 +135,28 @@ public static class DomeGeometry
     public static Action<string>? WayTaken { get; set; }
 
     private static Shape Way(string way, Shape s) { WayTaken?.Invoke(way); return s; }
+
+    /// <summary>
+    /// How deep a point lies under the ellipsoid with semi-axes a, b, c (negative above it): the distance to the nearest
+    /// point of it, found by bisection on t where that point is (a²x/(t + a²), b²y/(t + b²), c²z/(t + c²)).
+    /// </summary>
+    public static double Depth(Frame3d f, double a, double b, double c, Vec3d p)
+    {
+        var d = p - f.Origin;
+        double x = Math.Abs(Vec3d.Dot(d, f.XDir)), y = Math.Abs(Vec3d.Dot(d, f.YDir)), z = Math.Abs(Vec3d.Dot(d, f.ZDir));
+        if (Same(a, b) && Same(b, c)) return a - Math.Sqrt(x * x + y * y + z * z);
+        // (A point in one of the planes of symmetry is moved off it by next to nothing: the nearest point of one near the
+        // middle does not lie in that plane.)
+        double tiny = 1e-9 * Math.Max(a, Math.Max(b, c));
+        x = Math.Max(x, tiny); y = Math.Max(y, tiny); z = Math.Max(z, tiny);
+        double G(double t) { double u = a * x / (t + a * a), v = b * y / (t + b * b), w = c * z / (t + c * c); return u * u + v * v + w * w - 1; }
+        double least = Math.Min(a, Math.Min(b, c));
+        double lo = -least * least, hi = Math.Max(a, Math.Max(b, c)) * Math.Sqrt(x * x + y * y + z * z);
+        for (int i = 0; i < 100; i++) { double m = 0.5 * (lo + hi); if (G(m) > 0) lo = m; else hi = m; }
+        double s = 0.5 * (lo + hi);
+        double ex = x - a * a * x / (s + a * a), ey = y - b * b * y / (s + b * b), ez = z - c * c * z / (s + c * c);
+        return -Math.Sign(s) * Math.Sqrt(ex * ex + ey * ey + ez * ez);
+    }
 
     /// <summary>
     /// Smallest radius of curvature of the ellipsoid with semi-axes a, b, c: s²/p with s the shortest and p the longest

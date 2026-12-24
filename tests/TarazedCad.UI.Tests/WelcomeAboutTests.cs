@@ -325,6 +325,39 @@ public static class WelcomeAboutTests
         finally { TarazedCad.Core.Registry.PlatformLimits.OpenLink = before; }
     }
 
+    /// <summary>A question asked in the window: nothing behind it takes a click or a key, each button gives its answer once,
+    /// Enter the main one, and "Save a Copy" leaves the question up.</summary>
+    [Test]
+    public static void AQuestionIsAskedInTheWindow()
+    {
+        var (wb, _, session, frame, click) = Make();
+        using var _s = session;
+        var given = new List<string>();
+        InnerQuestion Q(int escape = -1) => new("Your last design has a problem", () => "It was not opened by itself.\n\nOne feature has an error.",
+            new[] { ("Save a Copy", (Action)(() => given.Add("copy"))), ("Start Without It", () => given.Add("without")), ("Open It Anyway", () => given.Add("open")) }, escape) { StaysAfter = 0 };
+        wb.AskInside(Q()); frame(null); frame(null);
+        Assert.Equal(3, wb.QuestionButtons.Count);
+        // About's own key, and a click on the menu bar, go nowhere while it is up.
+        int features = session.Doc.Features.Count;
+        frame(() => wb.Ui.In.Keys.Add(new KeyPress("Escape", Mods.None, false)));
+        frame(() => wb.Ui.In.Keys.Add(new KeyPress("E", Mods.None, false)));
+        click(60, 17);
+        Assert.True(wb.Question != null && given.Count == 0 && !wb.Ui.HasPopups && session.Doc.Features.Count == features, "nothing behind it answers");
+        var b = wb.QuestionButtons[0]; click(b.CenterX, b.CenterY);
+        Assert.Equal("copy", string.Join(",", given));
+        Assert.True(wb.Question != null, "it stays after a copy");
+        b = wb.QuestionButtons[1]; click(b.CenterX, b.CenterY); frame(null);
+        Assert.Equal("copy,without", string.Join(",", given));
+        Assert.Null(wb.Question);
+        wb.AskInside(Q()); frame(null);
+        frame(() => wb.Ui.In.Keys.Add(new KeyPress("Enter", Mods.None, false))); frame(null);
+        Assert.Equal("copy,without,open", string.Join(",", given));
+        wb.AskInside(Q(escape: 1)); frame(null);
+        frame(() => wb.Ui.In.Keys.Add(new KeyPress("Escape", Mods.None, false))); frame(null);
+        Assert.Equal("copy,without,open,without", string.Join(",", given));
+        Assert.Null(wb.Question);
+    }
+
     [Test]
     public static void AboutIsShortAndTheDetailsComeWithTheButton()
     {

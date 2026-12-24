@@ -74,6 +74,8 @@
   #detail { margin: 10px 0 0; padding: 10px 12px; max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
             font: 12px ui-monospace, Consolas, monospace; background: #f6f7f9; border: 1px solid #e1e4e9; border-radius: 6px; }
   #shell button, #small button { margin-top: 12px; padding: 8px 16px; font: inherit; color: #ffffff; background: #2f7fd6; border: 0; border-radius: 6px; }
+  #long p { margin: 14px 0 0; }
+  #shell button.quiet { color: #1b2733; background: #e9ecf0; }
   #shell .about { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid #e4e7ec; color: #5b6876; font-size: 12.5px; line-height: 1.5; }
   #shell a { color: #1f6fc4; }
   /* A note at the bottom when the screen is small for the program. */
@@ -99,6 +101,7 @@
   <div id="bar"><div></div></div>
   <pre id="detail" hidden></pre>
   <button id="reload" type="button" hidden>Reload the page</button>
+  <div id="long" hidden><p></p><button type="button" class="quiet">Start without it</button></div>
   <p class="about">Free and easy 3D CAD. This page is the whole program: it runs in your browser. Your files stay on your computer and nothing is uploaded.
     <a href="about/">About TarazedCad</a> &middot; <a id="source" target="_blank" rel="noopener">Source code</a> &middot; <a id="signing" target="_blank" rel="noopener">Code signing policy</a> &middot; MIT licence: free for any use, commercial too, and what you design is yours &middot; &copy; 2026 Kyle Tucker</p>
   <noscript><p>TarazedCad is a program written for the browser: it needs JavaScript to be allowed for this page. <a href="about/">What it is and what it does</a>.</p></noscript>
@@ -123,6 +126,14 @@
         progress: function (loaded, total) { $('bar').firstElementChild.style.width = (total > 0 ? Math.min(100, 100 * loaded / total) : 0).toFixed(1) + '%'; },
         // The program is up: the card goes.
         done: function () { shell.up = true; $('shell').hidden = true; },
+        // Something is taking very long: a line about it and a button that stops it, below what is happening (or, when the
+        // program is up, on the card brought back over it). Null takes them away again.
+        asking: function (text, stop) {
+            var box = $('long');
+            if (!text) { if (!box.hidden && shell.up) $('shell').hidden = true; box.hidden = true; return; }
+            if (shell.up) { $('status').textContent = 'TarazedCad is busy.'; $('bar').hidden = true; $('shell').hidden = false; }
+            box.hidden = false; box.firstElementChild.textContent = text; box.lastElementChild.onclick = stop;
+        },
         // It cannot start, or it stopped: the card says so in plain words, with the error's own text below and a
         // way to reload.
         fail: function (what, detail, reload) {

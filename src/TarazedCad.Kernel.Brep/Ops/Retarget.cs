@@ -226,16 +226,168 @@ internal static class Retarget
         throw NotYet("only flat faces, and cylinders standing along the pull direction, can be drafted");
     }
 
+    /// <summary>
+    /// The faces a moved face takes along with it (v197): those it runs smoothly into, edge after edge, and itself. A
+    /// flat side that ends in rounds has no place to be moved to by itself (moved out, it no longer touches the round;
+    /// there is no edge for it to end in), but the side and its rounds moved together are the same body with each
+    /// round's radius changed by the distance. OpenCascade's offset does the same.
+    /// </summary>
+    /// <param name="onlyNext">Only the faces met directly, not those beyond them.</param>
+    public static HashSet<Face> SmoothRun(BrepShape shape, IEnumerable<Face> from, bool onlyNext = false)
+    {
+        var beside = new Dictionary<Edge, List<(Face F, Coedge C)>>(ReferenceEqualityComparer.Instance);
+        foreach (var f in shape.Faces)
+            foreach (var c in f.Loops.SelectMany(l => l.Coedges))
+            {
+                if (c.Edge.IsDegenerate) continue;
+                if (!beside.TryGetValue(c.Edge, out var list)) beside[c.Edge] = list = new();
+                list.Add((f, c));
+            }
+        // Smooth: the two faces have one outward direction all along the edge (asked at five places).
+        static bool Smooth(Edge e, (Face F, Coedge C) a, (Face F, Coedge C) b)
+        {
+            for (int i = 0; i <= 4; i++)
+            {
+                double t = e.T0 + (e.T1 - e.T0) * (0.02 + 0.24 * i);
+                Vec2d p = a.C.Pcurve.At(t), q = b.C.Pcurve.At(t);
+                Vec3d n = a.F.Outward(p.X, p.Y).Normalized(), m = b.F.Outward(q.X, q.Y).Normalized();
+                if (!(Vec3d.Dot(n, m) > 0) || !(Vec3d.Cross(n, m).Length <= 1e-6)) return false;
+            }
+            return true;
+        }
+        var run = new HashSet<Face>(from, ReferenceEqualityComparer.Instance);
+        var next = new Queue<Face>(run);
+        while (next.Count > 0)
+            foreach (var c in next.Dequeue().Loops.SelectMany(l => l.Coedges))
+                if (beside.TryGetValue(c.Edge, out var sides) && sides.Count == 2 && !ReferenceEquals(sides[0].F, sides[1].F) && Smooth(c.Edge, sides[0], sides[1]))
+                    foreach (var (f, _) in sides) if (run.Add(f) && !onlyNext) next.Enqueue(f);
+        return run;
+    }
+
+    /// <summary>
+    /// Flat faces moved with the rounds beside them carried along (v197): each round between a face that moves and one that
+    /// does not keeps its radius and is moved to touch both again, a ball at a corner of three rounds likewise, and every
+    /// other face stays. The end of a rounded block moved out is a longer block with the same rounds. Null where the
+    /// faces beside are not such rounds (a slot's half round lies between two sides that face each other: no round of its
+    /// radius touches both once one has moved).
+    /// </summary>
+    public static (Dictionary<Face, Surface> Moved, Dictionary<Face, Vec3d> By)? WithRounds(BrepShape shape, IReadOnlyCollection<Face> picked, double distance)
+    {
+        if (picked.Any(f => f.Surface is not PlaneSurface)) return null;
+        var chosen = new HashSet<Face>(picked, ReferenceEqualityComparer.Instance);
+        var run = SmoothRun(shape, picked);
+        // The faces each face of the run meets smoothly.
+        var beside = new Dictionary<Face, HashSet<Face>>(ReferenceEqualityComparer.Instance);
+        foreach (var f in run) beside[f] = new(ReferenceEqualityComparer.Instance);
+        foreach (var f in run)
+            foreach (var g in SmoothRun(shape, new[] { f }, onlyNext: true)) if (!ReferenceEquals(f, g) && beside.ContainsKey(g)) { beside[f].Add(g); beside[g].Add(f); }
+        var moved = new Dictionary<Face, Surface>(ReferenceEqualityComparer.Instance);
+        var by = new Dictionary<Face, Vec3d>(ReferenceEqualityComparer.Instance);
+        foreach (var f in picked) moved[f] = Grown(f, distance * (f.Sense ? 1 : -1));
+        foreach (var f in run)
+        {
+            if (f.Surface is PlaneSurface) continue;
+            // The flat faces it touches: its own neighbours, and for a corner's ball those of the rounds it joins.
+            var flats = new HashSet<Face>(beside[f].Where(g => g.Surface is PlaneSurface), ReferenceEqualityComparer.Instance);
+            Vec3d? along = null;
+            if (f.Surface is CylinderSurface c && c.TryRound(out var axis, out _)) along = axis;
+            else if (f.Surface is SphereSurface b && b.TryRound(out _))
+                foreach (var g in beside[f]) flats.UnionWith(beside[g].Where(h => h.Surface is PlaneSurface));
+            else return null;
+            if (!flats.Any(chosen.Contains)) continue;                         // (touches nothing that moves)
+            // The way it goes: as far as the distance along the outward direction of each face that moves, not at all
+            // along that of one that stays, nor along its own axis.
+            var asked = flats.Select(g => (N: g.Outward(0, 0).Normalized(), By: chosen.Contains(g) ? distance : 0)).ToList();
+            if (along is { } way) asked.Add((way.Normalized(), 0));
+            Vec3d? go = null;
+            for (int i = 0; i < asked.Count && go == null; i++)
+                for (int j = i + 1; j < asked.Count && go == null; j++)
+                    for (int k = j + 1; k < asked.Count && go == null; k++)
+                    {
+                        Vec3d p = asked[i].N, q = asked[j].N, r = asked[k].N;
+                        double det = Vec3d.Dot(p, Vec3d.Cross(q, r));
+                        if (Math.Abs(det) < 1e-6) continue;
+                        go = (Vec3d.Cross(q, r) * asked[i].By + Vec3d.Cross(r, p) * asked[j].By + Vec3d.Cross(p, q) * asked[k].By) / det;
+                    }
+            if (go is not { } t || asked.Any(x => Math.Abs(Vec3d.Dot(t, x.N) - x.By) > 1e-9 * (1 + Math.Abs(distance)))) return null;
+            by[f] = t;
+            moved[f] = f.Surface switch
+            {
+                CylinderSurface y => new CylinderSurface(y.O + t, y.A, y.B, y.C),
+                SphereSurface s => new SphereSurface(s.O + t, s.A, s.B, s.C),
+                _ => throw new InvalidOperationException(),
+            };
+        }
+        return by.Count > 0 ? (moved, by) : null;
+    }
+
+    /// <summary>
+    /// Flat faces moved in or tilted in, done as cuts (v197): null where they are not such faces or it does not come out.
+    /// </summary>
+    /// <remarks>
+    /// Where a flat side ends in a round, four faces can meet in a corner (the side, the one round the corner from it, and
+    /// the round on each), and with the side tilted they no longer do: the corner becomes two, with a new edge between
+    /// them. But a flat face on the outside of the body (all of the body behind its plane) that only moves inward needs
+    /// no corner to be found: what is left is the body behind the face's new plane. So the body is cut by it. Held to:
+    /// the body lies behind the old plane; no point of the face lies behind the new one; and what is cut away is one
+    /// piece (a second leg a little lower than the face that moves would otherwise lose its top as well); and every face of
+    /// the body is still there.
+    /// </remarks>
+    public static BrepShape? CutIn(BrepKernel k, BrepShape body, IReadOnlyDictionary<Face, Surface> moved)
+    {
+        if (body.Solids.Count() != 1) return null;
+        double size = Bounds.Of(body).Size.Length, tol = 1e-7 * (1 + size);
+        var planes = new List<(Vec3d O, Vec3d N, Vec3d Was, Vec3d WasN)>();
+        foreach (var (face, surface) in moved)
+        {
+            if (face.Surface is not PlaneSurface old || surface is not PlaneSurface now) return null;
+            Vec3d was = face.Outward(0, 0).Normalized(), n = Vec3d.Cross(now.X, now.Y).Normalized();
+            if (Vec3d.Dot(was, n) < 0) n = -n;
+            foreach (var e in face.Loops.SelectMany(l => l.Coedges).Select(c => c.Edge))
+                for (int i = 0; i <= 8; i++)
+                    if (Vec3d.Dot(e.At(e.T0 + (e.T1 - e.T0) * i / 8) - now.O, n) < -tol) return null;
+            planes.Add((now.O, n, old.O, was));
+        }
+        var mesh = k.MeshToJudge(body, TessellationOptions.Default);
+        if (planes.Any(p => mesh.Positions.Any(q => Vec3d.Dot(q - p.Was, p.WasN) > tol))) return null;
+        try
+        {
+            var left = body;
+            foreach (var p in planes)
+            {
+                var (gone, kept) = k.Split(left, new Plane3d(p.O, p.N));
+                if (gone is not BrepShape off || kept is not BrepShape rest || off.Solids.Count() != 1 || rest.Solids.Count() != 1) return null;
+                left = rest;
+            }
+            // (Every face is still there: sides tilted until they meet and the top is gone, or a cut that takes a round
+            // away whole, is not the body that was asked for but another one.)
+            return left.Faces.Count() == body.Faces.Count() ? left : null;
+        }
+        catch (KernelException) { return null; }
+    }
+
     /// <summary>The body with some of its faces on new surfaces (see the file's header).</summary>
     /// <param name="gone">
     /// Round faces to take out of the body (see below at "Faces that go"); the faces beside them are carried on to
     /// meet. Meant to be used with no face moved: the result is the body before those edges were rounded.
     /// </param>
+    /// <param name="carried">Faces that were moved as they are, and how far (<see cref="WithRounds"/>); null for none.</param>
     /// <param name="became">If given, filled with the face each face of the body has become (faces that go have none).</param>
-    public static BrepShape Run(BrepKernel k, BrepShape shape, IReadOnlyDictionary<Face, Surface> moved, IReadOnlyCollection<Face>? gone = null, Dictionary<Face, Face>? became = null)
+    public static BrepShape Run(BrepKernel k, BrepShape shape, IReadOnlyDictionary<Face, Surface> moved, IReadOnlyCollection<Face>? gone = null, Dictionary<Face, Face>? became = null, IReadOnlyDictionary<Face, Vec3d>? carried = null)
     {
         double size = Bounds.Of(shape).Size.Length, tol = 1e-9 * (1 + size);
         Surface Now(Face f) => moved.TryGetValue(f, out var s) ? s : f.Surface;
+
+        // Where a face was moved as it stands (a round carried along, WithRounds): a corner or an edge on it is looked for
+        // from where it would be moved the same way, not from where it was: a round and the side it touches have the
+        // same direction where they touch, and from further off nothing says which way along them to go.
+        Vec3d Shift(IEnumerable<Face> on)
+        {
+            if (carried == null) return Vec3d.Zero;
+            // (A corner's ball knows it best: it is held by three faces, a round by two.)
+            foreach (var f in on.OrderBy(f => f.Surface is SphereSurface ? 0 : 1)) if (carried.TryGetValue(f, out var by)) return by;
+            return Vec3d.Zero;
+        }
 
         // The faces at every corner and along every edge, each with a (u, v) near it on that face.
         Dictionary<Vertex, List<(Face F, Vec2d Uv)>> facesAt = new(ReferenceEqualityComparer.Instance);
@@ -608,7 +760,7 @@ internal static class Retarget
             if (OnSeam(v) is { } onSeam) return vmap[v] = new Vertex(onSeam);
             if (AtPole(v) is { } atPole) return vmap[v] = new Vertex(atPole);
             if (AtSeamEnd(v) is { } atEnd) return vmap[v] = new Vertex(atEnd);
-            var at = Onto(v.P, surfaces);
+            var at = Onto(v.P + Shift(facesAt[v].Select(x => x.F)), surfaces);
             // (A corner at the end of an edge that stays, between two faces that stay, has to stay on that edge:
             // the end of a round hole's seam, when the face the hole comes out of is tilted. Stepping onto the
             // faces alone would take it the shortest way, a little round the hole.)
@@ -637,6 +789,13 @@ internal static class Retarget
                 if (!(t1 - t0 > 1e-9 * (e.T1 - e.T0))) throw NotYet("an edge would shrink to nothing");
                 return emap[e] = e.Part(t0, t1, v0, v1);
             }
+            var asked = e;
+            if (e.Curve != null && Shift(facesBy[e].Select(x => x.F)) is { Length: > 0 } by)
+            {
+                var from = new Vertex(e.V0.P + by);
+                e = new Edge(e.Curve.Transformed(Mat4d.Translate(by)), e.T0, e.T1, from, ReferenceEquals(e.V0, e.V1) ? from : new Vertex(e.V1.P + by));
+                facesBy[e] = facesBy[asked];
+            }
             var beside = facesBy[e].Select(x => (S: Now(x.F), Uv: x.C.Pcurve.At(0.5 * (e.T0 + e.T1)))).ToList();
             bool Lies(Vec3d p) => beside.All(x => { var uv = x.S.Inverse(p, x.Uv); return Vec3d.Distance(x.S.At(uv.X, uv.Y), p) <= tol; });
             Edge? made = null;
@@ -663,7 +822,7 @@ internal static class Retarget
                 if (was.Length > tol && now.Length > tol && Vec3d.Dot(was, now) < 0 && Vec3d.Dot(wasAlong, nowAlong) < 0)
                     throw NotYet("an edge would turn round (the face beside it has shrunk to nothing and come out the other side)");
             }
-            return emap[e] = made;
+            return emap[asked] = made;
         }
 
         // A round edge again: three points of the old circle, each moved onto the edge's faces; the new circle is the

@@ -324,14 +324,14 @@ public static class EdgeNameTests
         foreach (var (p, v) in change.Params) Ok(s.Call("param.set", A(("name", p), ("expression", $"{v} mm"))), s);
     }
 
-    private static void Good(CadSession s)
+    internal static void Good(CadSession s)
     {
         var bad = s.Doc.Features.Where(f => f.Health is FeatureHealth.Error or FeatureHealth.Warning).Select(f => $"{f.Name} {f.Health}: {f.HealthMessage}").ToList();
         Assert.True(bad.Count == 0, string.Join(" | ", bad));
     }
 
     /// <summary>The design against the same part built otherwise: volume, bounds and (exact kernels) common volume.</summary>
-    private static void Same(CadSession s, CadSession fresh, string kernel, string what)
+    internal static void Same(CadSession s, CadSession fresh, string kernel, string what)
     {
         Good(s);
         Good(fresh);

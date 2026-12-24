@@ -426,6 +426,7 @@ public sealed class EvalContext
     {
         if (r.Name == null || body.Shape == null) return -1;
         int named = TopoNames.Find(body, r.Kind, r.Name, Kernel, Tessellation);
+        if (named < 0 && Earlier(r.Name)) return ByEarlierName(body, r);
         if (named < 0 || !r.Name.Contains('#')) return named;
         // A name told apart from others of its source by "#k" (the faces of a box, a face cut in two) is held to its
         // order among them, which a change further back can turn round: among those, the one still where the pick
@@ -433,6 +434,30 @@ public sealed class EvalContext
         var siblings = TopoNames.Siblings(body, r.Kind, r.Name, Kernel, Tessellation);
         int at = TopoResolver.At(MeshOf(body), r);
         return at >= 0 && siblings.Contains(at) ? at : named;
+    }
+
+    /// <summary>Whether a name may be one that v194 or v195 gave a face of a feature that then had no names of its own:
+    /// "&lt;feature&gt;:new".</summary>
+    private static bool Earlier(string name) => name.Contains(":new", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A pick saved by v194 or v195 on a face or edge that has a better name now: found just as those found it (by its
+    /// order among the feature's faces, the one still in its place first), and noted with its name of today, so that it
+    /// is held to that from here on.
+    /// </summary>
+    private int ByEarlierName(EvalBody body, TopoRef r)
+    {
+        int named = TopoNames.Find(body, r.Kind, r.Name!, Kernel, Tessellation, old: true);
+        if (named < 0) return -1;
+        if (r.Name!.Contains('#'))
+        {
+            int at = TopoResolver.At(MeshOf(body), r);
+            if (at >= 0 && TopoNames.Siblings(body, r.Kind, r.Name!, Kernel, Tessellation, old: true).Contains(at)) named = at;
+        }
+        var now = TopoNames.Of(body, r.Kind, named, Kernel, Tessellation);
+        if (now != null && TopoNames.Find(body, r.Kind, now, Kernel, Tessellation) == named)
+            _upgrades.Add(new PickUpgrade(new BodyTopoRef(body.Key, r), new BodyTopoRef(body.Key, r with { Name = now })));
+        return named;
     }
 
     /// <summary>
@@ -444,6 +469,7 @@ public sealed class EvalContext
         if (r.Name == null || body.Shape == null) return;
         var now = TopoNames.Of(body, r.Kind, idx, Kernel, Tessellation);
         if (now != null && TopoNames.Related(r.Name, now)) return;
+        if (Earlier(r.Name) && TopoNames.Of(body, r.Kind, idx, Kernel, Tessellation, old: true) is { } then && TopoNames.Related(r.Name, then)) return;
         var kind = r.Kind.ToString().ToLowerInvariant();
         Warning($"A selected {kind} of {BodyName(body)} is not there any more; the {kind} now where it was is used. Check it, or re-select it.");
     }
@@ -481,7 +507,7 @@ public sealed class EvalContext
         State.BodyCounter++;
         var b = new EvalBody(key ?? NewBodyKey(), shape, componentId ?? Feature.ComponentId, Feature.Id, State.BodyCounter)
         { SourceColor = color, SourceName = name, SourceMaterial = material, SourceMesh = sourceMesh, SourceFaceColors = faceColors };
-        b.NameOrigin = new NameOrigin(from, Feature.Id, SourcesIn(b.ComponentId));
+        b.NameOrigin = new NameOrigin(from, Feature.Id, SourcesIn(b.ComponentId)) { Tool = ToolIn(b.ComponentId), Others = _others, Skins = Skins };
         State.AddBody(b);
         return b;
     }
@@ -492,6 +518,34 @@ public sealed class EvalContext
     /// makes are named "&lt;feature&gt;:new".
     /// </summary>
     public IReadOnlyList<NameSource>? NameSources { get; set; }
+
+    /// <summary>
+    /// The names of the faces of the tool this feature makes (v196, world coordinates; <see cref="ToolNames"/>); set by a
+    /// feature before it adds or changes bodies with that tool, as <see cref="NameSources"/> is.
+    /// </summary>
+    public ToolNames? Tool { get; set; }
+
+    /// <summary>The skins this feature makes under a body's faces (Shell), set before the bodies are.</summary>
+    internal SkinNames? Skins { get; set; }
+
+    /// <summary>The other bodies that go into the one being stored.</summary>
+    private IReadOnlyList<(EvalBody Body, Mat4d To)>? _others;
+
+    /// <summary>Notes the other bodies that go into <paramref name="into"/>, whose faces keep their names in it, while
+    /// <paramref name="store"/> puts the result in the model.</summary>
+    internal List<string> With(EvalBody into, IEnumerable<EvalBody> others, Func<List<string>> store)
+    {
+        var toInto = ComponentToWorld(into.ComponentId).Inverse();
+        _others = others.Select(o => (o, o.ComponentId == into.ComponentId ? Mat4d.Identity : toInto * ComponentToWorld(o.ComponentId))).ToList();
+        try { return store(); } finally { _others = null; }
+    }
+
+    private ToolNames? ToolIn(string componentId)
+    {
+        if (Tool == null) return null;
+        var w = ComponentToWorld(componentId);
+        return w.IsIdentity ? Tool : Tool.Transformed(w.Inverse());
+    }
 
     /// <summary><see cref="NameSources"/> in the coordinates of a component's bodies.</summary>
     private IReadOnlyList<NameSource>? SourcesIn(string componentId)
@@ -519,7 +573,7 @@ public sealed class EvalContext
     {
         Writable(body);
         var changed = body.WithShape(shape);
-        changed.NameOrigin = new NameOrigin(body, Feature.Id, SourcesIn(body.ComponentId));
+        changed.NameOrigin = new NameOrigin(body, Feature.Id, SourcesIn(body.ComponentId)) { Tool = ToolIn(body.ComponentId), Others = _others, Skins = Skins };
         State.ReplaceBody(changed);
     }
 
@@ -725,7 +779,7 @@ public sealed class EvalContext
                     foreach (var other in tg.Skip(1)) tools.Add(Rebase(other, first));
                     var result = Kernel.Boolean(BooleanOp.Union, first.Shape!, tools);
                     foreach (var other in tg.Skip(1)) RemoveBody(other.Key);
-                    affected.AddRange(StoreResult(first, result));
+                    affected.AddRange(With(first, tg.Skip(1), () => StoreResult(first, result)));
                     break;
                 }
             case FeatureOperation.Cut:

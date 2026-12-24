@@ -69,6 +69,15 @@ internal static class JoinedOn
         public int Cuts = 14;
         public int Depth;
         public const int Deepest = 2;
+        /// <summary>
+        /// How many pieces could not be hollowed with their thin walls left solid either (v197): one count for the
+        /// whole shell, kept by every budget made from this one. Each such try cuts layers out of a body whose faces have
+        /// already refused to move, up to twenty seconds of following curves, and where it fails for one way of taking the
+        /// body apart it fails for the others: some forty tries of it, 19 minutes, before the refusal was given.
+        /// (A count and not a clock, so that what is made does not go by how quick the computer is.)
+        /// </summary>
+        public int[] Failed = new int[1];
+        public const int FailedMost = 3;
     }
 
     /// <summary>The body hollowed part by part (see the top of this file), or a <see cref="KernelException"/> where it is not a body with parts joined onto a round wall or a flat face, or a step does not come out.</summary>
@@ -191,7 +200,7 @@ internal static class JoinedOn
 
     /// <summary>One piece's inside: its faces moved in, the cut faces among those to be opened moved out as far as said; a piece that will not go that way is taken apart in its turn.</summary>
     private static BrepShape Piece(BrepKernel k, BrepShape piece, List<Face> open, Dictionary<Face, double> outBy, double thickness, Budget budget) =>
-        k.Inside(piece, open, thickness, outBy, new Budget { Cuts = budget.Cuts, Depth = budget.Depth + 1 }, spent => budget.Cuts = spent);
+        k.Inside(piece, open, thickness, outBy, new Budget { Cuts = budget.Cuts, Depth = budget.Depth + 1, Failed = budget.Failed }, spent => budget.Cuts = spent);
 
     private static BrepShape Flat(BrepKernel k, BrepShape body, IReadOnlyList<Face> open, IReadOnlyDictionary<Face, double>? outBy, double thickness, Vec3d n, double d, double fine, Budget budget)
     {

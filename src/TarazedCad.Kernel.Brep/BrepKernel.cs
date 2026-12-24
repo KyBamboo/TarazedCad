@@ -3148,15 +3148,16 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
     /// <summary>
     /// Hollows the body out (see <see cref="Retarget"/>): a copy of it with every face moved inward by the wall's
     /// thickness, and the faces to be opened moved outward instead so that the copy sticks out through them, is cut
-    /// from the body.
+    /// from the body. A negative thickness grows the wall outward (see <see cref="Outside"/>).
     /// </summary>
     public Shape Shell(Shape shape, IReadOnlyList<int> openFaces, double thickness)
     {
         var body = S(shape);
-        if (!(thickness > 0)) throw NotYet("make a shell that grows outward");
         var open = Picked(body, openFaces, "Shell");
+        if (thickness == 0 || !double.IsFinite(thickness)) throw new KernelException("Shell: the thickness must not be zero.");
         try
         {
+            if (thickness < 0) return Outside(body, open, -thickness);
             KernelException declined;
             try
             {
@@ -3180,6 +3181,46 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
             return OpenedNearer(body, open, thickness) ?? throw declined;
         }
         catch (Exception e) when (e is not KernelException) { throw new KernelException($"The {Name} could not hollow this body ({e.Message})", e); }
+    }
+
+    /// <summary>
+    /// The shell that grows outward (v196): the body with every face but the open ones moved out by the wall, less the body
+    /// itself. The hollow is the body as it was; at an open face the wall ends in that face's plane.
+    /// </summary>
+    /// <remarks>
+    /// Outside corners stay sharp (the moved faces are carried on until they meet), as OpenCascade makes them. Before
+    /// it is given out the shell is held to what it must be: it draws as a closed body, its volume is the grown body's
+    /// less the body's, and the grown body's skin is nowhere nearer the body than the wall, but at the open faces.
+    /// </remarks>
+    private BrepShape Outside(BrepShape body, IReadOnlyList<Face> open, double wall)
+    {
+        var moved = new Dictionary<Face, Surface>(ReferenceEqualityComparer.Instance);
+        foreach (var f in body.Faces)
+            if (!open.Any(o => ReferenceEquals(o, f))) moved[f] = Retarget.Grown(f, wall * (f.Sense ? 1 : -1));
+        if (moved.Count == 0) throw new KernelException("Shell: every face is opened, so there is no wall to make.");
+        var became = new Dictionary<Face, Face>(ReferenceEqualityComparer.Instance);
+        var grown = Retarget.Run(this, body, moved, null, became);
+        var made = (BrepShape)Boolean(BooleanOp.Subtract, grown, new[] { body });
+        double want = MassProperties(grown).Volume - MassProperties(body).Volume, got = MassProperties(made).Volume;
+        var options = TessellationOptions.Default;
+        bool right = want > 0 && Math.Abs(got - want) <= 1e-7 * want && IsValid(made, out _) && ThinWalls.DrawsClosed(MeshToJudge(made, options));
+        if (right)
+        {
+            var before = MeshToJudge(body, options);
+            var skin = new ProximitySet();
+            for (int t = 0; t < before.TriangleCount; t++) { var (a, b, c) = before.Triangle(t); skin.AddTriangle(a, b, c); }
+            var after = MeshToJudge(grown, options);
+            var opened = open.Select(o => became[o]).ToList();
+            var numbers = grown.Faces.Select((f, i) => (f, i)).Where(x => opened.Any(o => ReferenceEquals(o, x.f))).Select(x => x.i).ToHashSet();
+            double least = wall - 2 * options.LinearDeflection - 1e-6 * (wall + before.Bounds().Diagonal);
+            for (int t = 0; right && t < after.TriangleCount; t++)
+            {
+                if (numbers.Contains(after.TriangleFace[t])) continue;
+                var (a, b, c) = after.Triangle(t);
+                if (skin.Closest((a + b + c) / 3) is { } near && near.Distance < least) right = false;
+            }
+        }
+        return right ? made : throw new KernelException($"The {Name} cannot make this outward shell yet: with its faces moved out, the body did not come out right.");
     }
 
     /// <summary>
@@ -3280,8 +3321,9 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
                 try { return JoinedOn.Apart(this, body, open, thickness, outBy, budget); }
                 catch (KernelException) { }
                 finally { spent?.Invoke(budget.Cuts); }
+            if (budget.Failed[0] >= JoinedOn.Budget.FailedMost) throw declined;
             try { return ThinWalls.Hollow(this, within, opened, thickness, far).Hollow; }
-            catch (KernelException e) { throw e.Message.StartsWith("Shell:") ? e : declined; }
+            catch (KernelException e) { if (e.Message.StartsWith("Shell:")) throw; budget.Failed[0]++; throw declined; }
         }
     }
 
@@ -3360,8 +3402,36 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
         var moved = new Dictionary<Face, Surface>(ReferenceEqualityComparer.Instance);
         try
         {
-            foreach (var f in Picked(body, faces, "Offset Face")) moved[f] = Retarget.Grown(f, distance * (f.Sense ? 1 : -1));
-            return moved.Count == 0 || distance == 0 ? body : Retarget.Run(this, body, moved);
+            var picked = Picked(body, faces, "Offset Face");
+            if (picked.Count == 0 || distance == 0) return body;
+            BrepShape Moved(IEnumerable<Face> which)
+            {
+                moved.Clear();
+                foreach (var f in which) moved[f] = Retarget.Grown(f, distance * (f.Sense ? 1 : -1));
+                return Retarget.Run(this, body, moved);
+            }
+            // The rounds beside a flat face go with it and keep their radius, the faces beyond them stay (v197): first of all
+            // the ways, so that a side moved in by a little is the same kind of body as one moved in by a lot or out.
+            // (Moved alone, in by less than the radius, it cut into the rounds; by more, it could not be moved.)
+            if (Retarget.WithRounds(body, picked, distance) is { } carried)
+                try { return Retarget.Run(this, body, carried.Moved, null, null, carried.By); }
+                catch (KernelException) { }
+            try { return Moved(picked); }
+            catch (KernelException)
+            {
+                // Faces that run smoothly into others cannot always be moved without them: then all of them go (v197).
+                var run = Retarget.SmoothRun(body, picked);
+                if (run.Count > picked.Count)
+                    try { return Moved(run); }
+                    catch (KernelException) { }
+                if (distance < 0)
+                {
+                    moved.Clear();
+                    foreach (var f in picked) if (f.Surface is PlaneSurface) moved[f] = Retarget.Grown(f, distance * (f.Sense ? 1 : -1));
+                    if (moved.Count == picked.Count && Retarget.CutIn(this, body, moved) is { } cut) return cut;
+                }
+                throw;
+            }
         }
         catch (Exception e) when (e is not KernelException) { throw new KernelException($"The {Name} could not move these faces ({e.Message})", e); }
     }
@@ -3375,7 +3445,9 @@ public sealed class BrepKernel : IGeometryKernel, ICylinderWrapKernel
         try
         {
             foreach (var f in Picked(body, faces, "Draft")) moved[f] = Retarget.Drafted(f, pullDirection, neutralPlane, angle);
-            return moved.Count == 0 || angle == 0 ? body : Retarget.Run(this, body, moved);
+            if (moved.Count == 0 || angle == 0) return body;
+            try { return Retarget.Run(this, body, moved); }
+            catch (KernelException) when (Retarget.CutIn(this, body, moved) is { } cut) { return cut; }
         }
         catch (Exception e) when (e is not KernelException) { throw new KernelException($"The {Name} could not draft these faces ({e.Message})", e); }
     }

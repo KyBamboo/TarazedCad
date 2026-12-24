@@ -280,7 +280,13 @@ public sealed class ShellFeature : Feature, IInnerWalls
             double wall = t;
             // The body's skin to a depth: all of it that lies within that distance of the faces that stay.
             Shape To(double depth) => Hollowed(ctx, body, faces, depth, () => ctx.Kernel.Shell(body.Shape, faces, depth));
-            if (Direction == ShellDirection.Outside || layers.Count == 0) { ctx.ReplaceBody(body, To(wall)); continue; }
+            if (Direction == ShellDirection.Outside || layers.Count == 0)
+            {
+                // The new skin named after the faces it lies under or over (v196).
+                ctx.Skins = new SkinNames(body, new[] { (Direction == ShellDirection.Outside ? "out" : "in", Math.Abs(wall)) });
+                ctx.ReplaceBody(body, To(wall));
+                continue;
+            }
 
             // Shells one inside the other (an igloo in an igloo): the first is the skin to the depth of one wall; each
             // next one starts its gap deeper than the one outside it ends and is what lies between its two depths,
@@ -315,8 +321,15 @@ public sealed class ShellFeature : Feature, IInnerWalls
                     throw new FeatureException($"Shell: {(rows ? which : $"shell {i + 1}")} did not come out right ({got:0.###} mm³ where the wall between {from:0.###} and {from + thick:0.###} mm in is {want:0.###}). The kernel made a broken body here.");
                 shells.Add(between);
             }
+            ctx.Skins = new SkinNames(body, new[] { ("in", wall) });
             ctx.ReplaceBody(body, shells[0]);
-            foreach (var shell in shells.Skip(1)) ctx.AddBody(shell, body.ComponentId).Placed = body.Placed;
+            for (int i = 1; i < shells.Count; i++)
+            {
+                // A shell inside: its rim lies in the opened face's plane, its two skins at its two depths.
+                var (from, thick) = layers[i - 1];
+                ctx.Skins = new SkinNames(body, new[] { ($"w{i}:rim", 0.0), ($"w{i}:out", from), ($"w{i}:in", from + thick) });
+                ctx.AddBody(shells[i], body.ComponentId).Placed = body.Placed;
+            }
         }
     }
 
@@ -695,7 +708,7 @@ public sealed class PressPullFeature : Feature
 public sealed class OffsetFaceFeature : Feature
 {
     [Prop("Faces", Subtype = PropSubtype.TopoSelection)] public List<BodyTopoRef> Faces { get; set; } = new();
-    [Prop("Distance", Subtype = PropSubtype.Distance, Description = "Along the face normals: positive grows the body, negative shrinks it.")]
+    [Prop("Distance", Subtype = PropSubtype.Distance, Description = "Along the face normals: positive grows the body, negative shrinks it. The rounds beside a flat face go with it and keep their radius.")]
     public Expr Distance { get; set; } = "1 mm";
 
     public override string? MissingInput() => Faces.Count == 0 ? "Select the faces to offset." : null;
@@ -875,7 +888,7 @@ public sealed class CombineFeature : Feature
         }).ToList();
         var result = ctx.Kernel.Boolean(Operation, target.Shape, tools);
         if (!KeepTools) foreach (var t in toolBodies) ctx.RemoveBody(t.Key);
-        ctx.StoreResult(target, result);
+        ctx.With(target, toolBodies, () => ctx.StoreResult(target, result));
     }
 }
 

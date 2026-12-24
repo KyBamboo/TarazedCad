@@ -594,25 +594,33 @@ public sealed partial class CadSession : IDisposable
     /// </summary>
     public void Open(string path) => Open(path, nameFromFile: true);
 
-    private void Open(string path, bool nameFromFile)
+    /// <summary>An archive read and put in order as opening does it (so that what is worked out from it beforehand is found again).</summary>
+    internal static ApxArchive.Contents ReadDesign(string path)
     {
         var archive = ApxArchive.Read(path);
+        // A design saved before the timeline had lanes may have an add-on's features among the design's.
+        archive.Document.SortLanes();
+        // Empty components left behind when an inserted file was deleted by an older version.
+        ComponentTree.PruneOrphans(archive.Document);
+        return archive;
+    }
+
+    private void Open(string path, bool nameFromFile, bool workedOut = false)
+    {
+        var archive = ReadDesign(path);
         ActiveEdit?.Cancel();
         CancelModal();
         ActiveSketchId = null;
         Selection.Clear();
         Doc = archive.Document;
-        // A design saved before the timeline had lanes may have an add-on's features among the design's.
-        Doc.SortLanes();
-        // Empty components left behind when an inserted file was deleted by an older version.
-        ComponentTree.PruneOrphans(Doc);
         FilePath = path;
         // A design that was never given a name of its own is called after its file, as Save does: the window's title
         // said "Untitled" with a named file open.
         if (nameFromFile && (string.IsNullOrEmpty(Doc.Name) || Doc.Name == "Untitled")) Doc.Name = Path.GetFileNameWithoutExtension(path);
         History.Load(archive.History, archive.HistoryHead);
         Journal.Load(archive.Journal);
-        Evaluator.ClearCache();
+        // (A design worked out beforehand, DesignCheck, is there in the cache.)
+        if (!workedOut) Evaluator.ClearCache();
         var json = Snapshot();
         var e = History.Append($"Open {Path.GetFileName(path)}", json, HistoryKind.Open, Doc.Features.Count);
         Undo.Reset(json, e.Id, "Open");
@@ -648,6 +656,19 @@ public sealed partial class CadSession : IDisposable
         FilePath = originalPath;
         if (originalPath != null && (string.IsNullOrEmpty(Doc.Name) || Doc.Name == "Untitled")) Doc.Name = Path.GetFileNameWithoutExtension(originalPath);
         IsDirty = true;
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Opens a design that <see cref="DesignCheck"/> has worked out, without working it out again: untitled, and with
+    /// unsaved changes or (<paramref name="unsaved"/> false: a copy kept of a design that was saved) without.
+    /// </summary>
+    public void OpenChecked(string archivePath, string? name, bool unsaved)
+    {
+        Open(archivePath, nameFromFile: false, workedOut: true);
+        FilePath = null;
+        if (!string.IsNullOrEmpty(name) && (string.IsNullOrEmpty(Doc.Name) || Doc.Name == "Untitled")) Doc.Name = name;
+        IsDirty = unsaved;
         Changed?.Invoke();
     }
 

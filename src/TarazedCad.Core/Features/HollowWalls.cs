@@ -118,8 +118,11 @@ public static class InnerWallList
     /// the outer one named as any body is and the inner ones after it ("Body3 inner 1"); for Join, Cut and Intersect
     /// they are one tool, so every wall is joined to, cut from or kept in common with the bodies.
     /// </summary>
-    public static void Apply(EvalContext ctx, IReadOnlyList<Shape> walls, FeatureOperation operation, IReadOnlyList<string> targets)
+    /// <param name="names">The surfaces of each wall with their names (v196), in the walls' order.</param>
+    public static void Apply(EvalContext ctx, IReadOnlyList<Shape> walls, FeatureOperation operation, IReadOnlyList<string> targets, IReadOnlyList<IReadOnlyList<NamedSurface>> names)
     {
+        string id = ctx.Feature.Id;
+        ctx.Tool = ToolNames.BySurface(id, walls[0], names[0]);
         if (walls.Count == 1) { ctx.ApplyOperation(walls[0], operation, targets); return; }
         if (operation == FeatureOperation.NewBody)
         {
@@ -128,12 +131,47 @@ public static class InnerWallList
             for (int i = 0; i < walls.Count; i++)
             {
                 var local = ctx.WorldToComponent(walls[i], ctx.Feature.ComponentId);
+                ctx.Tool = ToolNames.BySurface(id, walls[i], names[i]);
                 var body = ctx.AddBody(local, name: outer == null ? null : $"{outer.DefaultName} inner {i}");
                 outer ??= body;
             }
             return;
         }
-        ctx.ApplyOperation(ctx.Kernel.Compound(walls), operation, targets);
+        var whole = ctx.Kernel.Compound(walls);
+        ctx.Tool = ToolNames.BySurface(id, whole, names.SelectMany(n => n).ToList());
+        ctx.ApplyOperation(whole, operation, targets);
+    }
+}
+
+/// <summary>
+/// The names of a hollow primitive's faces (v196). The outer wall's are those the solid shape has, so a pick on the
+/// outside holds when Hollow is turned on or off; its hollow's are "in:...", an inner wall's "w1:..." and "w1:in:...".
+/// </summary>
+internal static class WallNames
+{
+    public static string Of(int wall) => wall == 0 ? "" : $"w{wall}:";
+
+    /// <summary>
+    /// The flat ends of a wall standing in frame <paramref name="f"/> from its low end: "base" and "far", and inside at
+    /// closed ends "in:base" and "in:far". <paramref name="hung"/>: made with a negative height, so that the base (where
+    /// the shape is placed) is the high end.
+    /// </summary>
+    public static IEnumerable<NamedSurface> Ends(string w, Frame3d f, HollowHeights.Span s, bool hung)
+    {
+        string low = hung ? "far" : "base", high = hung ? "base" : "far";
+        yield return ToolNames.Level(w + low, f, s.Bottom);
+        yield return ToolNames.Level(w + high, f, s.Top);
+        if (s.EndBottom > 0) yield return ToolNames.Level($"{w}in:{low}", f, s.Bottom + s.EndBottom);
+        if (s.EndTop > 0) yield return ToolNames.Level($"{w}in:{high}", f, s.Top - s.EndTop);
+    }
+
+    /// <summary>The four sides of a box, half its length and width given.</summary>
+    public static IEnumerable<NamedSurface> Sides(string w, Frame3d f, double l, double b)
+    {
+        yield return ToolNames.Side(w + "x+", f, f.XDir, l);
+        yield return ToolNames.Side(w + "x-", f, -f.XDir, l);
+        yield return ToolNames.Side(w + "y+", f, f.YDir, b);
+        yield return ToolNames.Side(w + "y-", f, -f.YDir, b);
     }
 }
 

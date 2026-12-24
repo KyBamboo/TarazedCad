@@ -72,7 +72,7 @@ public static class FaceMoveSurveyTests
                     string? fault = !b.IsValid(result, out var problem) ? $"FAULT {problem}" : !ask.Volume(v0, v) ? $"FAULT the volume {v:F4} of {v0:F4}" : null;
                     if (fault != null) faulty.Add($"{bi}.{ai} {ask.Name}: {fault}");
                     made++;
-                    line += $" ok {took}ms v={v:F6}{(fault == null ? "" : " " + fault)}";
+                    line += $" ok {took}ms v={v:F6} dv={v - v0:F4}{(fault == null ? "" : " " + fault)}";
                 }
                 catch (KernelException e)
                 {

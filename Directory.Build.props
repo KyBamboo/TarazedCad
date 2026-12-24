@@ -20,7 +20,7 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <!-- The release this source is (its tag on GitHub is v<this>), set by tools/release_version.py for each release.
          About shows it, with the git commit the build was made from where there is one (the SDK adds "+<commit>"). -->
-    <TarazedRelease>195</TarazedRelease>
+    <TarazedRelease>197</TarazedRelease>
     <InformationalVersion>v$(TarazedRelease)</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>

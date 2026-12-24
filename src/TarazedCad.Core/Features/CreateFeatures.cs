@@ -194,9 +194,14 @@ public sealed class RevolveFeature : ProfileFeature
     public override void Evaluate(EvalContext ctx)
     {
         var axis = ctx.ResolveAxis(Axis);
-        foreach (var profile in ResolveAllProfiles(ctx))
+        var profiles = ResolveAllProfiles(ctx);
+        for (int pi = 0; pi < profiles.Count; pi++)
         {
+            var profile = profiles[pi];
             Shape tool;
+            // For naming its faces: the profile where it starts turning, and how far it turns.
+            var from = profile;
+            double turn = MathX.TwoPi;
             switch (Extent)
             {
                 case RevolveExtent.Full:
@@ -207,7 +212,8 @@ public sealed class RevolveFeature : ProfileFeature
                         // (capped at a full turn), which covers -a..+a around the original profile position.
                         var a = Math.Abs(ctx.Angle(Angle));
                         var rotated = new PlanarProfile(profile.Plane.Transformed(Mat4d.RotateAbout(axis.Origin, axis.Direction, -a)), profile.Regions);
-                        tool = ctx.Kernel.Revolve(rotated, axis, Math.Min(2 * a, MathX.TwoPi));
+                        (from, turn) = (rotated, Math.Min(2 * a, MathX.TwoPi));
+                        tool = ctx.Kernel.Revolve(rotated, axis, turn);
                         break;
                     }
                 default:
@@ -215,10 +221,12 @@ public sealed class RevolveFeature : ProfileFeature
                         var a = ctx.Angle(Angle);
                         if (Flip) a = -a;
                         if (Math.Abs(a) < 1e-9) throw new FeatureException("Revolve angle is zero.");
-                        tool = ctx.Kernel.Revolve(profile, axis, Math.Clamp(a, -MathX.TwoPi, MathX.TwoPi));
+                        turn = Math.Clamp(a, -MathX.TwoPi, MathX.TwoPi);
+                        tool = ctx.Kernel.Revolve(profile, axis, turn);
                         break;
                     }
             }
+            ctx.Tool = ToolNames.BySurface(Id, tool, ToolNames.Revolved(from, axis, turn, pi.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             ctx.ApplyOperation(tool, Operation, TargetBodies);
         }
     }
@@ -270,8 +278,55 @@ public sealed class SweepFeature : ProfileFeature
     {
         var path = ResolvePath(ctx, Path);
         var opts = new SweepOptions { Orientation = Orientation, TwistAngle = ctx.Angle(Twist), EndScale = ctx.Number(EndScale, "End scale") };
-        foreach (var profile in ResolveAllProfiles(ctx))
-            ctx.ApplyOperation(ctx.Kernel.Sweep(profile, StartingAt(path, profile), opts), Operation, TargetBodies);
+        var profiles = ResolveAllProfiles(ctx);
+        for (int pi = 0; pi < profiles.Count; pi++)
+        {
+            var along = StartingAt(path, profiles[pi]);
+            var tool = ctx.Kernel.Sweep(profiles[pi], along, opts);
+            ctx.Tool = Names(ctx, tool, profiles[pi], pi, along);
+            ctx.ApplyOperation(tool, Operation, TargetBodies);
+        }
+    }
+
+    /// <summary>
+    /// The names of the sweep's faces (v196): a side after the profile's curve and the path's curve it was made by. A path
+    /// curve has its sketch curve's number, or "e" and its place among the picked edges.
+    /// </summary>
+    private ToolNames Names(EvalContext ctx, Shape tool, PlanarProfile profile, int pi, Path3d along)
+    {
+        var drawn = new List<(string Name, List<Vec3d> Points)>();
+        static List<Vec3d> Points(Curve3d c) => Enumerable.Range(0, 33).Select(i => c.PointAt(i / 32.0)).ToList();
+        if (Path.SketchId != null)
+        {
+            var sk = ctx.Sketch(Path.SketchId);
+            foreach (var id in Path.CurveIds) drawn.Add(($"{id}", Points(new PlanarCurve3d(sk.Frame, sk.Model.ToCurve2d(id)))));
+        }
+        for (int i = 0; i < Path.Edges.Count; i++)
+        {
+            var (body, mesh, idx) = ctx.ResolveTopo(Path.Edges[i].BodyKey, Path.Edges[i].Topo);
+            var w = ctx.ComponentToWorld(body.ComponentId);
+            drawn.Add(($"e{i}", mesh.Edges[idx].Points.Select(w.TransformPoint).ToList()));
+        }
+        // Which drawn curve a piece of the path is: the one its middle is nearest to (the path was put in order, turned
+        // round and may have been divided since).
+        string Drawn(Curve3d c)
+        {
+            var p = c.PointAt(0.5);
+            return drawn.OrderBy(d => Enumerable.Range(1, d.Points.Count - 1).Min(i =>
+            {
+                var ab = d.Points[i] - d.Points[i - 1];
+                double u = ab.LengthSquared > 0 ? Math.Clamp(Vec3d.Dot(p - d.Points[i - 1], ab) / ab.LengthSquared, 0, 1) : 0;
+                return Vec3d.Distance(p, d.Points[i - 1] + ab * u);
+            })).First().Name;
+        }
+        static Vec3d Leaving(Curve3d c) => (c.PointAt(1e-4) - c.Start).Normalized();
+        static Vec3d Reaching(Curve3d c) => (c.End - c.PointAt(1 - 1e-4)).Normalized();
+        var segs = along.Segments;
+        var joints = new List<(Vec3d, Vec3d, string)>();
+        for (int i = 1; i < segs.Count; i++)
+            joints.Add((segs[i].Start, (Reaching(segs[i - 1]) + Leaving(segs[i])).Normalized(), Drawn(segs[i])));
+        return ToolNames.Swept(Id, tool, new[] { new ToolNames.Section($"{pi}.", profile) }, !along.IsClosed, joints, Drawn(segs[0]),
+            along.IsClosed ? null : (segs[^1].End, Reaching(segs[^1])));
     }
 
     /// <summary>
@@ -470,6 +525,8 @@ public sealed class LoftFeature : Feature
         // order.
         var sections = Sections.Select(s => ctx.ResolveProfiles(new[] { s })[0]).ToList();
         var tool = ctx.Kernel.Loft(sections, new LoftOptions { Ruled = Ruled, Closed = Closed });
+        // Each section by its sketch, so that one put in between leaves the others' names as they are (v196).
+        ctx.Tool = ToolNames.Swept(Id, tool, sections.Select((p, i) => new ToolNames.Section($"{Sections[i].SketchId}.", p)).ToList(), !Closed);
         ctx.ApplyOperation(tool, Operation, TargetBodies);
     }
 }
@@ -551,13 +608,17 @@ public sealed class BoxFeature : HollowPrimitiveFeature
             var b = h < 0 ? f.Offset(h) : f;
             var (wall, end, inner) = HollowInputs(ctx);
             var walls = BoxGeometry.Plan(l, w, Math.Abs(h), wall, Ends, end, inner);
-            InnerWallList.Apply(ctx, walls.Select(x => BoxGeometry.Build(ctx.Kernel, b, x)).ToList(), Operation, TargetBodies);
+            InnerWallList.Apply(ctx, walls.Select(x => BoxGeometry.Build(ctx.Kernel, b, x)).ToList(), Operation, TargetBodies, walls.Select((x, i) =>
+                (IReadOnlyList<NamedSurface>)WallNames.Ends(WallNames.Of(i), b, x.Span, h < 0).Concat(WallNames.Sides(WallNames.Of(i), b, x.HalfLength, x.HalfWidth))
+                    .Concat(WallNames.Sides(WallNames.Of(i) + "in:", b, x.InsideHalfLength, x.InsideHalfWidth)).ToList()).ToList());
             return;
         }
         // The kernel's box grows from a corner: move the frame to the base corner (-l/2, -w/2), and for a negative
         // height also down by |h| so the box hangs below the placement plane.
         var corner = new Frame3d(f.PointAt(-l / 2, -w / 2) + (h < 0 ? f.ZDir * h : Vec3d.Zero), f.XDir, f.YDir);
-        ctx.ApplyOperation(ctx.Kernel.Box(corner, l, w, Math.Abs(h)), Operation, TargetBodies);
+        var tool = ctx.Kernel.Box(corner, l, w, Math.Abs(h));
+        ctx.Tool = ToolNames.BySurface(Id, tool, WallNames.Ends("", f, new(Math.Min(h, 0), Math.Max(h, 0), 0, 0), h < 0).Concat(WallNames.Sides("", f, l / 2, w / 2)).ToList());
+        ctx.ApplyOperation(tool, Operation, TargetBodies);
     }
 }
 
@@ -642,10 +703,18 @@ public sealed class CylinderFeature : HollowPrimitiveFeature
         if (d <= 0 || Math.Abs(h) < 1e-9) throw new FeatureException("Cylinder dimensions must be positive.");
         // Negative height: start the cylinder |h| below the plane so it ends on it.
         var b = h < 0 ? f.Offset(h) : f;
-        if (!Hollow) { ctx.ApplyOperation(ctx.Kernel.Cylinder(b, d / 2, Math.Abs(h)), Operation, TargetBodies); return; }
+        if (!Hollow)
+        {
+            var tool = ctx.Kernel.Cylinder(b, d / 2, Math.Abs(h));
+            ctx.Tool = ToolNames.BySurface(Id, tool, WallNames.Ends("", b, new(0, Math.Abs(h), 0, 0), h < 0).Append(ToolNames.Round("side", b, _ => d / 2)).ToList());
+            ctx.ApplyOperation(tool, Operation, TargetBodies);
+            return;
+        }
         var (wall, end, inner) = HollowInputs(ctx);
         var walls = TubeGeometry.Plan(d / 2, Math.Abs(h), wall, Ends, end, inner);
-        InnerWallList.Apply(ctx, walls.Select(w => TubeGeometry.Build(ctx.Kernel, b, w)).ToList(), Operation, TargetBodies);
+        InnerWallList.Apply(ctx, walls.Select(w => TubeGeometry.Build(ctx.Kernel, b, w)).ToList(), Operation, TargetBodies, walls.Select((w, i) =>
+            (IReadOnlyList<NamedSurface>)WallNames.Ends(WallNames.Of(i), b, new(w.Bottom, w.Top, w.EndBottom, w.EndTop), h < 0)
+                .Append(ToolNames.Round(WallNames.Of(i) + "side", b, _ => w.Radius)).Append(ToolNames.Round(WallNames.Of(i) + "in:side", b, _ => w.Inside)).ToList()).ToList());
     }
 }
 
@@ -661,7 +730,9 @@ public sealed class SphereFeature : PrimitiveFeature
         var f = Placement(ctx);
         var d = ctx.Length(Diameter, "Diameter");
         if (d <= 0) throw new FeatureException("Diameter must be positive.");
-        ctx.ApplyOperation(ctx.Kernel.Sphere(f.Origin + f.ZDir * ctx.Length(CenterZ), d / 2), Operation, TargetBodies);
+        var tool = ctx.Kernel.Sphere(f.Origin + f.ZDir * ctx.Length(CenterZ), d / 2);
+        ctx.Tool = ToolNames.Whole(Id, tool, "side");
+        ctx.ApplyOperation(tool, Operation, TargetBodies);
     }
 }
 
@@ -677,7 +748,9 @@ public sealed class TorusFeature : PrimitiveFeature
         double inner = ctx.Length(MajorDiameter) / 2, min = ctx.Length(MinorDiameter) / 2;
         if (min <= 0 || inner < 0) throw new FeatureException("Torus needs a positive torus diameter and a non-negative inner diameter.");
         // Fusion's inner diameter is the hole through the middle; the tube centre circle is inner + tube radius.
-        ctx.ApplyOperation(ctx.Kernel.Torus(f, inner + min, min), Operation, TargetBodies);
+        var tool = ctx.Kernel.Torus(f, inner + min, min);
+        ctx.Tool = ToolNames.Whole(Id, tool, "side");
+        ctx.ApplyOperation(tool, Operation, TargetBodies);
     }
 }
 
@@ -693,11 +766,21 @@ public sealed class ConeFeature : HollowPrimitiveFeature
         var f = Placement(ctx);
         double r1 = ctx.Length(BaseDiameter) / 2, r2 = ctx.Length(TopDiameter) / 2, h = ctx.Length(Height);
         if (r1 < 0 || r2 < 0 || (r1 == 0 && r2 == 0) || h <= 0) throw new FeatureException("Cone needs a positive height and at least one non-zero diameter.");
-        if (!Hollow) { ctx.ApplyOperation(ctx.Kernel.Cone(f, r1, r2, h), Operation, TargetBodies); return; }
+        // The side, and every surface a depth in from it square to it.
+        NamedSurface Side(string name, double depth) { var c = new ConeGeometry.Outline(r1, r2, h); return ToolNames.Round(name, f, z => c.Radius(depth, z), 1 / c.PerDepth); }
+        if (!Hollow)
+        {
+            var tool = ctx.Kernel.Cone(f, r1, r2, h);
+            ctx.Tool = ToolNames.BySurface(Id, tool, WallNames.Ends("", f, new(0, h, 0, 0), false).Append(Side("side", 0)).ToList());
+            ctx.ApplyOperation(tool, Operation, TargetBodies);
+            return;
+        }
         var (wall, end, inner) = HollowInputs(ctx);
         var cone = new ConeGeometry.Outline(r1, r2, h);
         var walls = ConeGeometry.Plan(cone, wall, Ends, end, inner);
-        InnerWallList.Apply(ctx, walls.Select(x => ConeGeometry.Build(ctx.Kernel, f, cone, x)).ToList(), Operation, TargetBodies);
+        InnerWallList.Apply(ctx, walls.Select(x => ConeGeometry.Build(ctx.Kernel, f, cone, x)).ToList(), Operation, TargetBodies, walls.Select((x, i) =>
+            (IReadOnlyList<NamedSurface>)WallNames.Ends(WallNames.Of(i), f, x.Span, false)
+                .Append(Side(WallNames.Of(i) + "side", x.Out)).Append(Side(WallNames.Of(i) + "in:side", x.In)).ToList()).ToList());
     }
 }
 
@@ -751,7 +834,8 @@ public sealed partial class HoleFeature : Feature
     {
         // Each placement is a hole centre on the surface (world) and the drilling direction: into the material, i.e.
         // against the sketch plane's or face's normal.
-        var placements = new List<(Vec3d Origin, Vec3d Dir)>();
+        // Each with a name that lasts: its sketch point's number (v196), so that a hole more or less leaves the others theirs.
+        var placements = new List<(Vec3d Origin, Vec3d Dir, string Name)>();
         if (!string.IsNullOrEmpty(PointSketch))
         {
             var skf = ctx.Doc.FindFeature(PointSketch) ?? ctx.Doc.Features.FirstOrDefault(f => string.Equals(f.Name, PointSketch, StringComparison.OrdinalIgnoreCase));
@@ -762,20 +846,20 @@ public sealed partial class HoleFeature : Feature
             // Standalone = not a point of any curve, and not projected reference geometry (such as the sketch origin).
             var used = sk.Model.Curves.SelectMany(c => c.PointIds).ToHashSet();
             foreach (var pt in sk.Model.Points.Where(p => !used.Contains(p.Id) && !p.IsReference))
-                placements.Add((sk.Frame.PointAt(pt.Position), -sk.Frame.ZDir));
+                placements.Add((sk.Frame.PointAt(pt.Position), -sk.Frame.ZDir, $"{skId}.{pt.Id}"));
             if (placements.Count == 0) throw new FeatureException($"{skf?.Name ?? PointSketch} has no standalone points.");
         }
         foreach (var p in Points)
         {
             var sk = ctx.Sketch(p.SketchId);
             if (!sk.Model.Exists(p.PointId)) throw new FeatureException("A hole centre point was deleted.");
-            placements.Add((sk.Frame.PointAt(sk.Model.Point(p.PointId).Position), -sk.Frame.ZDir));
+            placements.Add((sk.Frame.PointAt(sk.Model.Point(p.PointId).Position), -sk.Frame.ZDir, $"{p.SketchId}.{p.PointId}"));
         }
         if (Face != null)
         {
             var frame = ctx.FacePlane(Face.BodyKey, Face.Topo);
             // The picked point is snapped onto the face's current plane, so it follows the face if it moves.
-            placements.Add((frame.Plane.Project(FacePoint), -frame.ZDir));
+            placements.Add((frame.Plane.Project(FacePoint), -frame.ZDir, "face"));
         }
         // A tapped (threaded) hole takes its drill size from the thread table instead of Diameter.
         var d = TapDiameter() ?? ctx.Length(Diameter, "Diameter");
@@ -827,16 +911,53 @@ public sealed partial class HoleFeature : Feature
         // One revolved cutter per placement, all cut in one boolean as a compound. The profile frame puts the section's
         // x (radius) along an arbitrary perpendicular and its y (depth) along the drilling direction.
         var tools = new List<Shape>();
-        foreach (var (origin, dir0) in placements)
+        var names = new List<NamedSurface>();
+        foreach (var (origin, dir0, hole) in placements)
         {
             var dir = Flip ? -dir0 : dir0;
             var radial = dir.AnyPerpendicular();
             var frame = new Frame3d(origin, radial, dir);
             var profile = new PlanarProfile(frame, region);
             tools.Add(ctx.Kernel.Revolve(profile, new Axis3d(origin, dir), MathX.TwoPi));
+            Surfaces(names, hole, new Frame3d(origin, radial, Vec3d.Cross(dir, radial)), pts, r);
         }
         var tool = tools.Count == 1 ? tools[0] : ctx.Kernel.Compound(tools);
+        ctx.Tool = ToolNames.BySurface(Id, tool, names);
         var cut = ctx.ApplyOperation(tool, FeatureOperation.Cut, TargetBodies);
         ApplyTapping(ctx, cut, placements.Select(p => (p.Origin, Flip ? -p.Dir : p.Dir)).ToList(), d);
+    }
+
+    /// <summary>
+    /// The surfaces one hole leaves, named by what they are, so that they keep their names when the hole's type is
+    /// changed: "bore" (the drilled wall), "bottom" (flat or the drill's point), "head" (a counterbore's wall or a
+    /// countersink's cone), "step" (a counterbore's floor).
+    /// </summary>
+    /// <param name="f">At the hole's centre, its Z axis into the material.</param>
+    /// <param name="pts">The outline as (radius, depth), from the axis above the surface round to the axis at the bottom.</param>
+    private static void Surfaces(List<NamedSurface> list, string hole, Frame3d f, List<Vec2d> pts, double r)
+    {
+        // (The outline's first piece, the cutter's top above the surface, leaves nothing; its last is the axis.)
+        for (int i = 1; i + 1 < pts.Count; i++)
+        {
+            Vec2d a = pts[i], b = pts[i + 1];
+            bool flat = a.Y == b.Y;
+            string what = i == pts.Count - 2 ? "bottom" : i == pts.Count - 3 ? "bore" : flat ? "step" : "head";
+            if (flat)
+            {
+                // (Within the hole: the next hole's floor lies in the same plane.)
+                var level = ToolNames.Level("", f, a.Y);
+                double wide = Math.Max(a.X, b.X);
+                list.Add(new NamedSurface($"{hole}:{what}", true, p => Math.Max(level.Away(p), (p - f.Origin - f.ZDir * Vec3d.Dot(p - f.Origin, f.ZDir)).Length - wide)));
+                continue;
+            }
+            double slope = (b.X - a.X) / (b.Y - a.Y);
+            // (Held to the piece's own depth as well: a bore and the one below it can be one cylinder's radius apart.)
+            var round = ToolNames.Round("", f, z => a.X + slope * (z - a.Y), 1 / Math.Sqrt(1 + slope * slope));
+            list.Add(new NamedSurface($"{hole}:{what}", false, p =>
+            {
+                double z = Vec3d.Dot(p - f.Origin, f.ZDir);
+                return Math.Max(round.Away(p), Math.Max(a.Y - z, z - b.Y));
+            }));
+        }
     }
 }

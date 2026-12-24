@@ -127,7 +127,6 @@ function handle(m) {
         case 'storage': host.Storage(m.state, m.usage || 0, m.quota || 0); break;
         case 'readback': readbacks.push(m.name); requestFrame(); break;
         case 'picked': if (m.data) incoming(m.name, m.data); host.Picked(m.id, m.name || '', m.token || 0); break;
-        case 'confirmed': if (typeof m.id === 'string') { const done = answers.get(m.id); answers.delete(m.id); if (done) done(m.yes); } else host.Confirmed(m.id, !!m.yes); break;
         case 'drop': host.Dropped(m.files.map(f => incoming(f.name, f.data)).join('\n')); break;
         case 'launch': host.Launched(incoming(m.name, m.data), m.token || 0); break;
         case 'installable': host.Installable(m.state); break;
@@ -159,8 +158,6 @@ async function ask(m) {
 const heap = () => runtime.localHeapViewU8 ? runtime.localHeapViewU8() : runtime.Module.HEAPU8;
 function give(buffer) { const at = host.Room(buffer.byteLength); heap().set(new Uint8Array(buffer), at); return at; }
 const incoming = (name, buffer) => host.Incoming(name, give(buffer), buffer.byteLength);
-const answers = new Map();                           // questions this worker asked of the page itself, by name
-const askPage = (id, message) => new Promise(done => { answers.set(id, done); postMessage({ type: 'confirm', id, message }); });
 
 // The program's own folder (preferences, autosaves) outlives the page in the browser's storage for this site: the
 // Origin Private File System, a folder "TarazedCad" there. .NET says which file changed (store) or went (unstore);
@@ -357,7 +354,7 @@ async function start(m) {
         showTitle: text => postMessage({ type: 'title', text }),
         writeClipboard: text => postMessage({ type: 'clipboard', text }),
         pickFile: (id, save, title, name, types) => postMessage({ type: 'pick', id, save, title, name, types }),
-        confirmBox: (id, message) => postMessage({ type: 'confirm', id, message }),
+        beat: done => postMessage({ type: 'opening', on: !done }),
         deliver: (token, name, view) => { const data = view.slice().buffer; postMessage({ type: 'deliver', token, name, data }, [data]); },
         store, unstore,
         showDirty: dirty => postMessage({ type: 'dirty', dirty }),
@@ -373,10 +370,16 @@ async function start(m) {
     const restored = await restoreKept();              // the preferences and any autosave, before anything reads them
     const built = host.Build(m.sample);
     timings.build = seconds() - timings.runtime;
-    // An autosave from a page that was closed with unsaved work: offered in place of the sample.
-    const recover = host.Recovery();
-    let recovered = '';
-    if (recover) recovered = host.Recover(await askPage('recover', recover));
+    // The design worked on last (WebLast.cs), worked out while the loading card is still up: when it comes out well it
+    // is what is shown first. Each step tells the page the worker still answers; the page's own watch looks at that.
+    if (m.patience !== undefined) host.OpeningPatience(m.patience);
+    const last = host.OpeningBegin();
+    if (last && last[0] !== '?') {
+        await kept.chain;                              // the note that it is being tried is in the browser's storage first
+        postMessage({ type: 'status', text: `Opening "${last}", your last design...` });
+        for (let step = 1; step === 1;) { postMessage({ type: 'opening', on: true, name: last }); await new Promise(r => setTimeout(r)); step = host.OpeningStep(); }
+        postMessage({ type: 'opening', on: false });
+    }
     postMessage({ type: 'status', text: 'Setting up the interface...' });
     const shown = new Promise(r => firstFrame = r);
     host.Coarse(!!m.coarse);
@@ -384,6 +387,7 @@ async function start(m) {
     const version = host.Show(canvas.width, canvas.height, m.ratio);
     await shown;
     timings.firstFrame = seconds() - timings.runtime - timings.build;
+    const recovered = host.OpeningEnd();               // what became of the last design; asks, in the window, if it must
     // The Welcome dialog, over the start-up design (not when a test is driving, and not when the installed app was
     // started with a file: that file is waiting in the queue and is opened next, and the visitor came for it).
     if (m.welcome && !recovered && !queued.some(q => q.type === 'launch')) host.Welcome();
@@ -400,7 +404,6 @@ onmessage = e => {
     // The page saw a fault of this worker that nothing here caught, and has told the visitor the program stopped:
     // so it stops, with the design written for recovery if that still works.
     else if (m.type === 'stop') { if (!stopped) { stopped = true; try { host.AutosaveNow(); } catch { } } }
-    else if (m.type === 'confirmed' && typeof m.id === 'string') handle(m);
     else if (host && shownYet) { try { handle(m); } catch (err) { halt('error', err); } }
     else queued.push(m);
 };

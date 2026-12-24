@@ -59,6 +59,18 @@ public static class MoveTests
             new("shell block, closed, 2", (k, s) => k.Shell(s, new List<int>(), 2), block),
             new("shell plate, top open, 2", (k, s) => k.Shell(s, Faces(plate, (p, n, f) => n.Z > 0.9), 2), plate),
             new("shell post, top open, 2", (k, s) => k.Shell(s, Faces(post, (p, n, f) => n.Z > 0.9), 2), post),
+            // Outward (v196): every face but the open ones a wall further out, less the body.
+            new("shell block outward, top open, 2", (k, s) => k.Shell(s, Faces(block, (p, n, f) => n.Z > 0.9), -2), block),
+            new("shell block outward, top and a side open, 1.5", (k, s) => k.Shell(s, Faces(block, (p, n, f) => n.Z > 0.9 || n.X > 0.9), -1.5), block),
+            new("shell block outward, closed, 2", (k, s) => k.Shell(s, new List<int>(), -2), block),
+            new("shell drilled outward, top open, 2", (k, s) => k.Shell(s, Faces(drilled, (p, n, f) => n.Z > 0.9), -2), drilled),
+            new("shell bossed outward, bottom open, 1.5", (k, s) => k.Shell(s, Faces(bossed, (p, n, f) => n.Z < -0.9), -1.5), bossed),
+            new("shell pocket outward, bottom open, 1", (k, s) => k.Shell(s, Faces(pocket, (p, n, f) => n.Z < -0.9), -1), pocket),
+            new("shell plate outward, bottom open, 2", (k, s) => k.Shell(s, Faces(plate, (p, n, f) => n.Z < -0.9), -2), plate),
+            new("shell eased outward, bottom open, 2", (k, s) => k.Shell(s, Faces(eased, (p, n, f) => n.Z < -0.9), -2), eased),
+            new("shell soap outward, closed, 2", (k, s) => k.Shell(s, new List<int>(), -2), soap),
+            new("shell post outward, top open, 2", (k, s) => k.Shell(s, Faces(post, (p, n, f) => n.Z > 0.9), -2), post),
+            new("shell ball outward, closed, 2", (k, s) => k.Shell(s, new List<int>(), -2), ball),
             new("shell bossed, bottom open, 1.5", (k, s) => k.Shell(s, Faces(bossed, (p, n, f) => n.Z < -0.9), 1.5), bossed),
             // (Until v81 refused, "a corner would come apart": the open top has rounds running into it all the way
             // round, whose insides end a wall below it. Now the inside is made with the top moved in like the
@@ -128,7 +140,11 @@ public static class MoveTests
 
         Assert.True(ReferenceEquals(block, b.OffsetFaces(block, new List<int>(), 2)));
         Assert.Throws<KernelException>(() => b.OffsetFaces(block, new[] { 99 }, 1));
-        Assert.Throws<KernelException>(() => b.Shell(block, top, -1));
+        Is("grown a wall outward, top open", b.Shell(block, top, -2), 44 * 34 * 12 - 12000, 11);
+        Is("grown a wall outward, closed", b.Shell(block, new List<int>(), -2), 44 * 34 * 14 - 12000, 12);
+        // A hole 12 across has no room for a wall of 7 all round inside it: refused, never a wrong body.
+        Assert.Throws<KernelException>(() => b.Shell(drilled, Faces(drilled, (p, n, f) => n.Z > 0.9), -7));
+        Assert.Throws<KernelException>(() => b.Shell(block, top, 0));
         Assert.Throws<KernelException>(() => b.Shell(block, top, 20));
         Assert.Throws<KernelException>(() => b.Draft(block, top, Vec3d.UnitZ, new Plane3d(Vec3d.Zero, Vec3d.UnitZ), 0.1));
     }
@@ -182,12 +198,85 @@ public static class MoveTests
         var taller = k.OffsetFaces(leaning, Faces(leaning, (p, n, f) => n.Z > 0.9), 5);
         Assert.True(((HybridShape)taller).IsNative, "moved by the Tarazed kernel");
         Assert.True(k.IsValid(taller, out var problem), problem);
-        // What it does not cover goes to OpenCascade: a shell that grows outward. (A block rounded all over and
-        // hollowed with its top open is refused by the Tarazed kernel too, as the cases above show, but OpenCascade's
-        // own shell does that one only some of the time, so it is no good as a test.)
+        // A shell that grows outward too (v196; OpenCascade's until then).
         var cup = k.Shell(block, Faces(block, (p, n, f) => n.Z > 0.9), -2);
-        Assert.False(((HybridShape)cup).IsNative);
-        Assert.True(k.IsValid(cup, out problem), problem);
-        Assert.True(k.MassProperties(cup).Volume > 1000 && k.MassProperties(cup).Volume < 12000);
+        Assert.True(((HybridShape)cup).IsNative, "grown outward by the Tarazed kernel");
+        Assert.RelNear(44 * 34 * 12 - 12000, k.MassProperties(cup).Volume, 1e-12);
+    }
+
+    /// <summary>
+    /// A face that runs smoothly into others takes them along (v197): a slot's flat side its round ends, a rounded block's
+    /// end its rounds, and nothing beyond them. Held to the same body built at the new size, not to another kernel.
+    /// </summary>
+    [Test]
+    public static void ASmoothRunMovesTogether()
+    {
+        var b = K.Brep;
+        // A slot plate: 40 between the round ends' middles, 20 wide, 10 thick. One flat side moved by d moves the outline.
+        BrepShape Slot(double r) => (BrepShape)b.Boolean(BooleanOp.Union, b.Box(BlendCases.At(-20, -r, 0), 40, 2 * r, 10), new[] { b.Cylinder(BlendCases.At(-20, 0, 0), r, 10), b.Cylinder(BlendCases.At(20, 0, 0), r, 10) });
+        foreach (double d in new[] { 2.0, 0.5 })
+        {
+            var slot = Slot(10);
+            var side = Faces(slot, (p, n, f) => f is PlaneSurface && n.Y > 0.9);
+            Same(b, b.OffsetFaces(slot, side.Take(1).ToList(), d), Slot(10 + d), $"slot's side out {d}");
+        }
+        // A block 40 x 30 x 10 with its upright edges rounded 4: an end moved out 8 is a block 48 long with the same rounds.
+        BrepShape Rounded(double l, double w, double r) { var x = (BrepShape)b.Box(BlendCases.At(-l / 2, -w / 2, 0), l, w, 10); return (BrepShape)b.Fillet(x, Enumerable.Range(0, x.Edges().Count).Where(i => x.Edges()[i] is var e && Math.Abs(e.V0.P.Z - e.V1.P.Z) > 5).ToList(), r); }
+        var block = Rounded(40, 30, 4);
+        Same(b, b.Transform(b.OffsetFaces(block, Faces(block, (p, n, f) => f is PlaneSurface && n.X > 0.9), 8), Mat4d.Translate(new Vec3d(-4, 0, 0))), Rounded(48, 30, 4), "a rounded block's end out 8: longer, the same rounds");
+        foreach (double d in new[] { 1.0, 3, 8, 20 })
+            Same(b, b.Transform(b.OffsetFaces(block, Faces(block, (p, n, f) => f is PlaneSurface && n.X > 0.9), -d), Mat4d.Translate(new Vec3d(d / 2, 0, 0))), Rounded(40 - d, 30, 4), $"a rounded block's end in {d}: shorter, the same rounds");
+        // Rounded all over, a ball at every corner: the same.
+        BrepShape Soap(double l) { var x = (BrepShape)b.Box(BlendCases.At(-l / 2, -15, 0), l, 30, 20); return (BrepShape)b.Fillet(x, Enumerable.Range(0, x.Edges().Count).ToList(), 4); }
+        var soap = Soap(40);
+        Same(b, b.Transform(b.OffsetFaces(soap, Faces(soap, (p, n, f) => f is PlaneSurface && n.X > 0.9), 8), Mat4d.Translate(new Vec3d(-4, 0, 0))), Soap(48), "a block rounded all over, its end out 8");
+        // The rounds alone moved in by more than their radius: refused.
+        Assert.Throws<KernelException>(() => b.OffsetFaces(block, Faces(block, (p, n, f) => f is CylinderSurface), -5));
+    }
+
+    /// <summary>
+    /// A flat side under a round at the top edge, tilted in (v197): four faces met in the corner and no longer do. Held to
+    /// the body with a wedge cut off it, and to the volume worked out by hand.
+    /// </summary>
+    [Test]
+    public static void ASideUnderARoundIsDrafted()
+    {
+        var b = K.Brep;
+        var box = (BrepShape)b.Box(BlendCases.At(-20, -15, -10), 40, 30, 20);
+        var top = (BrepShape)b.Fillet(box, Enumerable.Range(0, box.Edges().Count).Where(i => box.Edges()[i] is var e && e.V0.P.Z > 9 && e.V1.P.Z > 9).ToList(), 3);
+        double tilt = 3 * Math.PI / 180, t = Math.Tan(tilt);
+        var made = b.Draft(top, Faces(top, (p, n, f) => f is PlaneSurface && n.X > 0.9), Vec3d.UnitZ, new Plane3d(new Vec3d(0, 0, -10), Vec3d.UnitZ), tilt);
+        // The wedge: what of a large block lies past the tilted plane (through x = 20 at z = -10).
+        var turned = Mat4d.RotateAbout(new Vec3d(20, 0, -10), Vec3d.UnitY, -tilt);
+        var wedge = b.Transform(b.Box(BlendCases.At(20, -50, -60), 30, 100, 120), turned);
+        Same(b, made, (BrepShape)b.Boolean(BooleanOp.Subtract, top, new[] { wedge }), "drafted, against a wedge cut off");
+        // By hand: slices of the wedge at height z, across the width there (30, less what the rounds take above z = 7).
+        double sum = 0; const int slices = 200000;
+        for (int i = 0; i < slices; i++)
+        {
+            double z = 20 * (i + 0.5) / slices, over = Math.Max(0, z - 17), back = 3 - Math.Sqrt(9 - over * over);
+            sum += Math.Max(0, t * z - back) * (30 - 2 * back) * 20 / slices;
+        }
+        Assert.RelNear(sum, b.MassProperties(top).Volume - b.MassProperties(made).Volume, 1e-6, "what the draft takes off, by slices");
+        // The same under a chamfer: a block 40 x 30 x 10, its top edges chamfered 2, one end tilted 4 degrees.
+        var plain = (BrepShape)b.Box(Frame3d.XY, 40, 30, 10);
+        var eased = (BrepShape)b.Chamfer(plain, Enumerable.Range(0, plain.Edges().Count).Where(i => plain.Edges()[i] is var e && e.V0.P.Z > 9 && e.V1.P.Z > 9).ToList(), 2);
+        var leaning = b.Draft(eased, Faces(eased, (p, n, f) => n.X > 0.9), Vec3d.UnitZ, new Plane3d(Vec3d.Zero, Vec3d.UnitZ), 4 * Math.PI / 180);
+        double off = 0, slope = Math.Tan(4 * Math.PI / 180);
+        for (int i = 0; i < slices; i++) { double z = 10 * (i + 0.5) / slices, back = Math.Max(0, z - 8); off += Math.Max(0, slope * z - back) * (30 - 2 * back) * 10 / slices; }
+        Assert.RelNear(off, b.MassProperties(eased).Volume - b.MassProperties(leaning).Volume, 1e-6, "under a chamfer, by slices");
+        // Tilted until the top is gone: another body, not this one with a side tilted. Refused.
+        Assert.Throws<KernelException>(() => b.Draft(plain, Faces(plain, (p, n, f) => Math.Abs(n.Z) < 0.1), Vec3d.UnitZ, new Plane3d(Vec3d.Zero, Vec3d.UnitZ), 80 * Math.PI / 180));
+    }
+
+    private static void Same(BrepKernel b, Shape made, Shape right, string what)
+    {
+        Assert.True(b.IsValid(made, out var problem), what + ": " + problem);
+        double v = b.MassProperties(right).Volume;
+        Assert.RelNear(v, b.MassProperties(made).Volume, 1e-9, what + ": volume");
+        Assert.RelNear(b.MassProperties(right).SurfaceArea, b.MassProperties(made).SurfaceArea, 1e-9, what + ": area");
+        Box3d x = b.Bounds(made), y = b.Bounds(right);
+        Assert.True(Vec3d.Distance(x.Min, y.Min) < 1e-6 && Vec3d.Distance(x.Max, y.Max) < 1e-6, $"{what}: from {x.Min} to {x.Max}, not {y.Min} to {y.Max}");
+        Assert.Equal(0, K.OpenEdges(b.Tessellate(made, TessellationOptions.Default)), what + ": open edges of its mesh");
     }
 }

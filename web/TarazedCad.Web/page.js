@@ -53,8 +53,21 @@ function failed(text, saved) {
     shell.fail(what, text);
     report({ error: text });
 }
-const recoveryLine = saved => saved === true ? '\nYour design was saved for recovery just now: reload the page and it is offered back.'
-    : unsaved ? '\nThe last autosave of your design (made every two minutes) is offered back when the page is reloaded.' : '';
+const recoveryLine = saved => saved === true ? '\nYour design was saved for recovery just now: reload the page and it opens again.'
+    : unsaved ? '\nThe last autosave of your design (made every two minutes) opens again when the page is reloaded.' : '';
+// The watch over opening the last design. The worker says so before every step of it; one step is one feature, and a
+// feature that never ends leaves the worker answering nothing, not even its own question of whether to go on. So the
+// page looks: no word for this long while a design is being opened, and the card says so and offers to stop. Stopping
+// starts the page afresh; the note the worker left in the browser's storage has it ask before trying that design again.
+const SILENCE = params.has('silence') ? +params.get('silence') * 1000 : 25000;
+let watch = 0, openingName = '';
+function opening(m) {
+    clearTimeout(watch); watch = 0;
+    if (m.name) openingName = m.name;
+    shell.asking(null);
+    if (m.on) watch = setTimeout(() => shell.asking(`${openingName ? `"${openingName}"` : 'Your last design'} is taking very long to open. You can go on waiting, or start without it (the design is kept).`,
+        () => { stopped = true; unsaved = false; worker.terminate(); location.reload(); }), SILENCE);
+}
 let stopped = false;                                 // the program is not running any more: leaving the page needs no question
 // The reload button must not be stopped by the "unsaved work" question: what could be saved has been.
 shell.beforeReload = () => { if (stopped) unsaved = false; };
@@ -75,7 +88,7 @@ worker.onmessage = e => {
     else if (m.type === 'clipboard') copied(m.text);
     else if (m.type === 'stored') storageSaid();     // something was written: the figures in Help > About follow
     else if (m.type === 'pick') pick(m);
-    else if (m.type === 'confirm') worker.postMessage({ type: 'confirmed', id: m.id, yes: window.confirm(m.message) });
+    else if (m.type === 'opening') opening(m);
     else if (m.type === 'deliver') deliver(m);
     else if (m.type === 'link') openLink(m.url);
     else if (m.type === 'install') install();
@@ -85,7 +98,7 @@ worker.onmessage = e => {
 };
 
 const offscreen = canvas.transferControlToOffscreen();
-worker.postMessage({ type: 'start', canvas: offscreen, ...size(), build, source: shell.source || '', sample: params.get('sample') || 'rocket', welcome: !params.has('test') || params.has('welcome'), coarse: matchMedia('(pointer: coarse)').matches, thinLines: params.get('lines') === 'thin' }, [offscreen]);
+worker.postMessage({ type: 'start', canvas: offscreen, ...size(), build, source: shell.source || '', sample: params.get('sample') || 'rocket', welcome: !params.has('test') || params.has('welcome'), coarse: matchMedia('(pointer: coarse)').matches, thinLines: params.get('lines') === 'thin', patience: params.has('patience') ? +params.get('patience') : undefined }, [offscreen]);
 new ResizeObserver(() => worker.postMessage({ type: 'resize', ...size() })).observe(canvas);
 
 // The mouse. Every move is sent (the interface lights up what the pointer is over), with how far it moved.

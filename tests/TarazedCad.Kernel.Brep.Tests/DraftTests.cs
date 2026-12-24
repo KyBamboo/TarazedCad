@@ -140,7 +140,6 @@ public static class DraftTests
     /// <summary>What the Tarazed kernel is expected to refuse (the make-up of the body would change, or the face is of a kind that is not tilted), with part of the reason.</summary>
     private static readonly Dictionary<string, string> Refused = new()
     {
-        ["chamfered top, one side"] = "a corner would come apart",
         ["cross hole, the other two sides"] = "only flat faces",
         ["round-ended pocket walls"] = "a corner would come apart",
         ["wavy block, the wavy side"] = "only flat faces",
@@ -158,6 +157,8 @@ public static class DraftTests
     {
         "rounded plate, flats only", "round-ended pocket, flats only, the other way", "slot right through, its walls", "round-ended tongue, flats only",
         "wavy block, the flat sides", "wavy block, the flat side away from the wave",
+        // (By slices, MoveTests.ASideUnderARoundIsDrafted: 11,658.56 mm3; OpenCascade's is 11,688.96.)
+        "chamfered top, one side",
     };
 
     [Test]

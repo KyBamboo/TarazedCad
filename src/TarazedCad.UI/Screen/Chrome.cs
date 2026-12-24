@@ -52,6 +52,7 @@ public sealed partial class Workbench
 
         // Drawing order is stacking order: later calls paint over earlier ones (dialogs over the viewport, overlays over
         // everything); input overlap is settled by the layers they Block (see Ui).
+        KeysForQuestion();
         DrawAppBar(appBar);
         if (Documents != null) DrawTabStrip(tabs);
         if (QuitBarHeight > 0) DrawQuitBar(quitBar);
@@ -65,6 +66,7 @@ public sealed partial class Workbench
         if (_showShortcuts) DrawShortcuts(screen);
         _fileBrowser?.Draw(screen);
         DrawRenamePopup(screen);
+        DrawQuestion(screen);
         // Last, so the text fields and dialogs drawn above have already taken the keys they use.
         HandleGlobalKeys();
         if (_busy is { } b)
@@ -783,7 +785,7 @@ public sealed partial class Workbench
     private void HandleGlobalKeys()
     {
         // Nothing here while typing in a field, while a menu is open or while the file browser is up.
-        if (Ui.IsEditingText || Ui.HasPopups || _fileBrowser?.IsOpen == true) return;
+        if (_question != null || Ui.IsEditingText || Ui.HasPopups || _fileBrowser?.IsOpen == true) return;
         foreach (var k in Ui.In.Keys.ToList())
         {
             // Holding a key down must not repeat a command (only deleting repeats).

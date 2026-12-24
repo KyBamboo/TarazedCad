@@ -774,6 +774,17 @@ dotnet run --project src/TarazedCad.App -c Release -- --demo     # builds the sa
   On the desktop the autosave folder is `<library>/.autosave` once the library's folder is chosen (hidden on Windows);
   before that it is the program's own folder (`%AppData%\TarazedCad\autosave`, `~/.config/TarazedCad/autosave`).
   Recovery reads both places.
+* **The last design opens by itself in the browser version** (v197). Kept in the browser's storage for the site: the
+  autosave of a page closed with unsaved changes, and a copy of the design last saved or opened from a file; the newer
+  of the two is worked out while the loading card is still up (`DesignCheck`: a feature a step, by the session's own
+  evaluator, so opening it after costs nothing) and is what is shown first. Nothing is asked unless there is something
+  to ask: a feature with an error, more than 20 s, a file that cannot be read, or a last try that never came to an end
+  (`autosave/opening.txt`, written before the design is touched, is still there). Then the program starts with the
+  sample and asks in its own window (`Workbench.AskInside`, `InnerQuestion`): Save a Copy, Start Without It (set aside
+  in `declined`), and Open It Anyway, Keep Waiting or Try Again. A single feature that holds the worker is seen by the
+  page: no word from it for 25 s, and the loading card says so with a button that stops it. The "Discard the unsaved
+  changes?" question of the browser version is asked in the window too; no box of the browser's own is used any more,
+  but for "Leave site?", which only a browser can ask.
 * **Tabs** (the desktop; the browser version is one design, without the row): several designs open in one window, as
   a row of tabs under the app bar. Each tab shows the design's name, a dot while it has unsaved changes and a close
   cross under the mouse; **+** starts a new design in a new tab. A click brings a tab to the front, the middle button
@@ -1500,10 +1511,18 @@ times both devices and Auto's first render. Auto's tests inject device speeds in
   made bigger keeps its corner's bevel; before, a move of more than about a quarter of the part's size lost it).
   Where the name is gone, the pick is found by where it was, as before, and where the one found there is not of the
   same faces the feature says so ("A selected edge of Body1 is not there any more; the edge now where it was is
-  used."), so another edge is never taken without a word. Still found only by where they were: picks in designs
-  saved before v194 (until picked again), a thread's cylinder, faces as configurations list them, and faces made by
-  features that give no names of their own (revolve, sweep, loft, shell, primitives: the feature's new faces, told
-  apart by their order, the one still in its place first). Edge Flange and Hem find their edges on their plate's side
+  used."), so another edge is never taken without a word. Every feature that makes a body
+  names its faces (v196; before, only extrudes, rounds and chamfers did, and the faces of the others were told apart
+  by their order alone, so hollowing a bevelled box or drilling one more hole moved the bevel to another edge, mostly
+  without a word): Box, Cylinder, Cone and Dome by what they are ("base", "far", "side", "x+", and "in:..." for the
+  hollow's, "w1:..." for an inner wall's; the outside's are the same solid or hollow); Revolve, Sweep and Loft after the
+  profile's curve (a sweep's after the path's curve too), with "start" and "end"; Hole after its sketch point ("bore",
+  "head", "step", "bottom"); Shell's new skin after the face it lies under ("in:(<face>)"); a body joined to another or
+  combined with it keeps its faces' names, its key in front. (src/TarazedCad.Core/Eval/ToolNames.cs: worked out from
+  the feature's tool only when a name is asked for.) A design saved by v194 or v195 is found by the names those gave
+  and its picks take today's names when it opens. Still found only by where they were: a thread's cylinder and faces
+  as configurations list them; still told apart by order: the faces a Polyhedron, Coil, Pipe, Route Pipe, Offset Face,
+  Press Pull or Draft makes. Edge Flange and Hem find their edges on their plate's side
   (v193, see Edge Flange). A sheet metal wall's projected outline was lost after a move of only (8, 4) mm, so holes
   drawn on it lost their profiles (the edges of the wall's other face lie the thickness away; not yet looked into).
 

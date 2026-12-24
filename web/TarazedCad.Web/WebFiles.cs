@@ -20,7 +20,7 @@ namespace TarazedCad.Web;
 //   to keep     the program's own folder (preferences, autosaves: AppFolder) is copied into the browser's storage
 //               for this site whenever a file in it changes, and copied back before the interface starts.
 //
-// The picker and the confirm box answer later, when the user has answered them; nothing here waits.
+// The picker answers later, when the user has; nothing here waits.
 public static partial class WebHost
 {
     /// <summary>Where files from and for the user's computer are in the runtime's file system.</summary>
@@ -29,8 +29,6 @@ public static partial class WebHost
     private static int _asked;
     /// <summary>Pickers shown and not yet answered: what to do with the path, and whether it is to save.</summary>
     private static readonly Dictionary<int, (bool Save, Action<string> Chosen)> Picks = new();
-    /// <summary>Questions shown and not yet answered.</summary>
-    private static readonly Dictionary<int, Action> Questions = new();
 
     /// <summary>
     /// A file under <see cref="FilesRoot"/> whose every new content goes to the page: <c>Token</c> names the handle
@@ -47,7 +45,6 @@ public static partial class WebHost
     private static Autosave? _autosave;
     /// <summary>The design has been changed by the user since the page built or opened it (the sample the page starts with is not "unsaved work").</summary>
     private static bool _touched, _dirtyShown;
-    private static string? _recovery;
     /// <summary>The last thing that went wrong with files, said once.</summary>
     private static string? _lastTrouble;
 
@@ -71,9 +68,9 @@ public static partial class WebHost
         public bool ConfirmLater(string title, string message, string acceptLabel, Action accepted)
         {
             if (_sweeping) { SweepSaid.Add($"asks: \"{message}\" [{acceptLabel}]"); return true; }
-            int id = ++_asked;
-            Questions[id] = accepted;
-            ConfirmBox(id, message);
+            // In the program's own window, not in a box of the browser's (v197).
+            if (_wb == null) return false;
+            _wb.AskInside(new InnerQuestion(title, () => message, new[] { ("Cancel", (Action)(() => { })), (acceptLabel, () => Run(accepted)) }, Escape: 0));
             return true;
         }
     }
@@ -95,14 +92,6 @@ public static partial class WebHost
         else if (!File.Exists(path)) { Say($"The file {name} did not arrive."); return; }
         else Watched[path] = new Outgoing { Token = token, Stamp = Stamp(path) };               // as it came: nothing to send back yet
         Run(() => pick.Chosen(path));
-    }
-
-    /// <summary>The question was answered.</summary>
-    [JSExport]
-    internal static void Confirmed(int id, bool yes)
-    {
-        if (!Questions.Remove(id, out var accepted) || !yes) return;
-        Run(accepted);
     }
 
     /// <summary>
@@ -276,70 +265,12 @@ public static partial class WebHost
         return h;
     }
 
-    /// <summary>
-    /// An autosave left in the browser's storage by a page that was closed, or crashed, with unsaved changes: what
-    /// to ask the user ("" if there is none). The desktop tells a crashed TarazedCad from a running one by its
-    /// process; a page has no such thing, and whatever autosave is there when it starts is from before.
-    /// </summary>
-    [JSExport]
-    internal static string Recovery()
-    {
-        _recovery = null;
-        string dir = Autosave.DefaultDirectory;
-        if (!Directory.Exists(dir)) return "";
-        foreach (var note in Directory.GetFiles(dir, "autosave-*.json").OrderByDescending(File.GetLastWriteTimeUtc))
-        {
-            if (!File.Exists(Path.ChangeExtension(note, ".apx"))) continue;
-            string name = "Untitled"; DateTime when = File.GetLastWriteTimeUtc(note);
-            try
-            {
-                using var doc = JsonDocument.Parse(File.ReadAllText(note));
-                if (doc.RootElement.TryGetProperty("DocumentName", out var n) && n.GetString() is { Length: > 0 } s) name = s;
-                if (doc.RootElement.TryGetProperty("SavedAtUtc", out var t) && t.TryGetDateTime(out var at)) when = at;
-            }
-            catch (Exception e) when (e is JsonException or IOException) { continue; }
-            _recovery = note;
-            when = when.ToLocalTime();
-            return $"TarazedCad was closed while \"{name}\" had unsaved changes (autosaved {when:HH:mm} on {when:yyyy-MM-dd}).\n\nOpen the recovered copy?";
-        }
-        return "";
-    }
-
-    /// <summary>The answer to <see cref="Recovery"/>: opens the autosave in place of the sample, or sets it aside (the "declined" folder, as on the desktop).</summary>
-    [JSExport]
-    internal static string Recover(bool yes)
-    {
-        if (_recovery == null || _session == null) return "";
-        string note = _recovery, archive = Path.ChangeExtension(note, ".apx");
-        _recovery = null;
-        string name = "", original = "";
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(note));
-            if (doc.RootElement.TryGetProperty("DocumentName", out var n)) name = n.GetString() ?? "";
-            if (doc.RootElement.TryGetProperty("OriginalPath", out var o)) original = o.GetString() ?? "";
-        }
-        catch (Exception e) when (e is JsonException or IOException) { }
-        // The file the design was first opened from was in the last page's memory and is gone: the recovered design is untitled until it is saved.
-        var file = new RecoveryFile(archive, note, name, null, File.GetLastWriteTimeUtc(note), 0);
-        if (!yes) { Autosave.SetAside(file); return ""; }
-        try
-        {
-            Autosave.Recover(_session, file);
-            _touched = true;
-            return $"Recovered \"{(name.Length > 0 ? name : "Untitled")}\". Save it to keep it.";
-        }
-        catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
-        {
-            return $"Could not open the autosave: {e.Message}";
-        }
-    }
-
     /// <summary>After the Workbench is set up: autosaving starts, and the design counts as untouched.</summary>
     private static void StartKeeping()
     {
         if (_session == null || _wb == null) return;
         _session.Changed += () => _touched = true;
+        KeepLast();
         _autosave = new Autosave(_session, Autosave.DefaultDirectory, TimeSpan.FromMinutes(Math.Max(0, _wb.Prefs.AutosaveMinutes)));
     }
 
@@ -380,9 +311,6 @@ public static partial class WebHost
     /// <summary>Has the page show its picker: to open a file, or (where the browser has one) to say where to save. <paramref name="types"/>: "Label|.ext,.ext" a line.</summary>
     [JSImport("pickFile", "tarazed-host")]
     private static partial void PickFile(int id, bool save, string title, string suggestedName, string types);
-    /// <summary>Has the page ask a yes-or-no question.</summary>
-    [JSImport("confirmBox", "tarazed-host")]
-    private static partial void ConfirmBox(int id, string message);
     /// <summary>Hands a saved file to the page: written through the handle <paramref name="token"/> names, or downloaded.</summary>
     [JSImport("deliver", "tarazed-host")]
     private static partial void Deliver(int token, string name, [JSMarshalAs<JSType.MemoryView>] Span<byte> bytes);
