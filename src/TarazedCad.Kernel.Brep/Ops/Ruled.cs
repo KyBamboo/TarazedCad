@@ -89,8 +89,33 @@ internal static class Ruled
                 },
             };
         }
+        // The side of an extruded spline moved off itself (the inside of such a body hollowed, v198): still straight
+        // lines along the same direction, each starting the distance off the spline, square to it.
+        if (surface is OffsetSurface { Basis: ExtrusionSurface { Basis: BSpline3 spline } pushed } off)
+        {
+            Vec3d along = pushed.D;
+            double d = off.D;
+            return new Lines
+            {
+                Surface = off, First = Math.Max(spline.First, off.UFirst), Last = Math.Min(spline.Last, off.ULast),
+                At = (double u, out Vec3d a, out Vec3d da, out Vec3d across, out Vec3d dacross) =>
+                {
+                    spline.Eval(u, out var at, out var rate);
+                    // The natural normal, rate × along made a unit; how it turns with u takes the spline's bend.
+                    Vec3d cross = Vec3d.Cross(rate, along), bent = Vec3d.Cross(spline.Deriv2(u), along);
+                    double length = cross.Length;
+                    var n = cross / length;
+                    a = at + n * d;
+                    da = rate + (bent - n * Vec3d.Dot(bent, n)) * (d / length);
+                    across = along; dacross = Vec3d.Zero;
+                },
+            };
+        }
         return null;
     }
+
+    /// <summary>Whether a surface is one of straight lines that this file has formulas for.</summary>
+    public static bool Has(Surface surface) => surface is LoftSurface or ExtrusionSurface or OffsetSurface { Basis: ExtrusionSurface { Basis: BSpline3 } };
 
     /// <summary>
     /// The curves in which the plane n·x = h cuts the surface, within the stretch of it given (a face's own, and a

@@ -1642,7 +1642,7 @@ internal static partial class Booleans
         // A surface of straight lines between two curves against a flat face: each line meets the plane where a
         // formula says (Ruled).
         foreach (var (ruled, level, side) in new[] { (p, q, sa), (q, p, sb) })
-            if (ruled is LoftSurface && level is PlaneSurface across)
+            if (ruled is LoftSurface or OffsetSurface { Basis: ExtrusionSurface { Basis: BSpline3 } } && level is PlaneSurface across)
             {
                 var normal = Vec3d.Cross(across.X, across.Y).Normalized();
                 if (Ruled.PlaneSections(ruled, normal, Vec3d.Dot(normal, across.O), side.ULo, side.UHi, side.VLo, side.VHi, tol) is { } sections) return sections;
@@ -1650,12 +1650,12 @@ internal static partial class Booleans
         // And against a cylinder, a cone or a ball (a hole drilled across a thread, a ball end mill through the side
         // of an extruded spline): each line meets it in two points or none.
         foreach (var (ruled, round, side) in new[] { (p, q, sa), (q, p, sb) })
-            if (ruled is LoftSurface or ExtrusionSurface && round is CylinderSurface or ConeSurface or SphereSurface
+            if (Ruled.Has(ruled) && round is CylinderSurface or ConeSurface or SphereSurface
                 && Ruled.SquareSections(ruled, round, side.ULo, side.UHi, side.VLo, side.VHi, tol) is { } sections)
                 return sections;
         // And against a ring (a round along an arc): four points, two or none, by a polynomial.
         foreach (var (ruled, round, side) in new[] { (p, q, sa), (q, p, sb) })
-            if (ruled is LoftSurface or ExtrusionSurface && round is TorusSurface
+            if (Ruled.Has(ruled) && round is TorusSurface
                 && Ruled.PolySections(ruled, round, side.ULo, side.UHi, side.VLo, side.VHi, tol, crossings) is { } sections)
             {
                 // The curves are put together from meeting points followed from line to line, and a point followed

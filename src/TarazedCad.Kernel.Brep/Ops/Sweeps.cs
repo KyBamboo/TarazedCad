@@ -25,7 +25,7 @@ internal static class Sweeps
             var bottomLoops = new List<List<(Edge, bool)>>(); var topLoops = new List<List<(Edge, bool)>>();
             foreach (var loop in new[] { region.Outer }.Concat(region.Holes))
             {
-                var edges = Make.ProfileEdges(f0, loop);
+                var edges = Make.CornerClosedInTwo(Make.ProfileEdges(f0, loop));
                 var vmap = Make.VertexMap();
                 var tops = edges.Select(e => Make.Moved(e.Edge, lift, vmap)).ToList();
                 faces.AddRange(ExtrudeSides(edges, z, h, vmap, tops));

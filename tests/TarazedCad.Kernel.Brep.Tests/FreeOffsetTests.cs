@@ -252,9 +252,9 @@ public static class FreeOffsetTests
     /// on, since the moved curve has to reach those sides), with none of the kernel's surfaces or edges in it.
     /// </summary>
     /// <param name="across">The coordinate that runs along the spline's chord, and <paramref name="up"/> the one square to it, of a point.</param>
-    private static double UnderParallel(BSpline3 spline, double d, Func<Vec3d, double> across, Func<Vec3d, double> up, double from, double to, Func<double, double, double> band)
+    internal static double UnderParallel(BSpline3 spline, double d, Func<Vec3d, double> across, Func<Vec3d, double> up, double from, double to, Func<double, double, double> band)
     {
-        var longer = Retarget.Carried(spline, 12 * Math.Abs(d))!;
+        var longer = d == 0 ? spline : Retarget.Carried(spline, 12 * Math.Abs(d))!;   // (not moved at all: as it is)
         double middle = 0.5 * (spline.First + spline.Last);
         // The side "outside" is on: the left of the direction of travel or the right, told at the middle.
         Vec2d Flat(Vec3d p) => new(across(p), up(p));

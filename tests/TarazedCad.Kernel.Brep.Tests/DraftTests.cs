@@ -142,7 +142,6 @@ public static class DraftTests
     {
         ["cross hole, the other two sides"] = "only flat faces",
         ["round-ended pocket walls"] = "a corner would come apart",
-        ["wavy block, the wavy side"] = "only flat faces",
         ["block sides, 80 degrees (the top goes)"] = "an edge would turn round",
         ["thin rib, 20 degrees (its top goes)"] = "shrink to nothing",
     };
@@ -157,6 +156,8 @@ public static class DraftTests
     {
         "rounded plate, flats only", "round-ended pocket, flats only, the other way", "slot right through, its walls", "round-ended tongue, flats only",
         "wavy block, the flat sides", "wavy block, the flat side away from the wave",
+        // (OpenCascade's draft takes no spline side at all; held to the spline's own parallel curve below.)
+        "wavy block, the wavy side",
         // (By slices, MoveTests.ASideUnderARoundIsDrafted: 11,658.56 mm3; OpenCascade's is 11,688.96.)
         "chamfered top, one side",
     };
@@ -252,6 +253,15 @@ public static class DraftTests
         // takes a wedge off, and the spline side is not touched.
         string wavy = "wavy block, the flat side away from the wave";
         Assert.RelNear(b.MassProperties(cases[wavy].S).Volume - 40 * 0.5 * 12 * 12 * Math.Tan(4 * Math.PI / 180), b.MassProperties(Made(wavy)).Volume, 1e-11, wavy);
+
+        // Its spline side leaning in by 4 degrees (v198): at every height the outline is the strip under the spline
+        // moved in by the height times the tangent, between the two flat ends, which stay.
+        string wave = "wavy block, the wavy side";
+        var spline = (BSpline3)((ExtrusionSurface)FreeFormCases.Faces(cases[wave].S).First(f => f.Surface is ExtrusionSurface).Surface).Basis;
+        double tan4 = Math.Tan(4 * Math.PI / 180);
+        double leaning = Integral(z => FreeOffsetTests.UnderParallel(spline, -z * tan4, p => p.X, p => p.Y, 40, 0, (_, y) => y), 0, 12, 48);
+        Assert.True(leaning < b.MassProperties(cases[wave].S).Volume, "leaning in takes away");
+        Assert.RelNear(leaning, b.MassProperties(Made(wave)).Volume, 2e-8, wave);
     }
 
     [Test]

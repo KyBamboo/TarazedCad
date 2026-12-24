@@ -114,6 +114,36 @@ internal static class Make
         }
     }
 
+    /// <summary>
+    /// The same loop with a spline that closes on itself in a corner made two edges, cut at its middle (v198).
+    /// </summary>
+    /// <remarks>
+    /// A spline drawn through points and ended on its first point comes back to it in another direction than it
+    /// left: a teardrop. As one edge, the side it sweeps out is one face whose seam is a sharp corner of the body,
+    /// a corner between a face and itself. Such a face cannot be moved (Shell, Offset Face, Draft): moved, its
+    /// seam is no longer a line of its own surface but where the surface crosses itself. As two edges the corner
+    /// is an edge between two faces like any other. A spline that closes smoothly stays one edge.
+    /// </remarks>
+    public static List<(Edge Edge, bool Forward, Curve2d Source)> CornerClosedInTwo(List<(Edge Edge, bool Forward, Curve2d Source)> edges)
+    {
+        if (!edges.Any(Cornered)) return edges;
+        var list = new List<(Edge, bool, Curve2d)>();
+        foreach (var x in edges)
+        {
+            var e = x.Edge;
+            double middle = 0.5 * (e.T0 + e.T1);
+            if (!Cornered(x) || ((BSpline3)e.Curve!).Part(e.T0, middle) is not { } first || ((BSpline3)e.Curve).Part(middle, e.T1) is not { } second) { list.Add(x); continue; }
+            var half = new Vertex(e.Curve.At(middle));
+            list.Add((new Edge(first, first.First, first.Last, e.V0, half), x.Forward, x.Source));
+            list.Add((new Edge(second, second.First, second.Last, half, e.V1), x.Forward, x.Source));
+        }
+        return list;
+
+        static bool Cornered((Edge Edge, bool Forward, Curve2d Source) x) =>
+            x.Edge.Curve is BSpline3 c && ReferenceEquals(x.Edge.V0, x.Edge.V1) && x.Forward
+            && Vec3d.Dot(c.Deriv(x.Edge.T0).Normalized(), c.Deriv(x.Edge.T1).Normalized()) < 1 - 1e-9;
+    }
+
     /// <summary>A copy of an edge mapped by m; vertices are mapped through <paramref name="vmap"/> so shared ones stay shared.</summary>
     public static Edge Moved(Edge e, Mat4d m, Dictionary<Vertex, Vertex> vmap)
     {

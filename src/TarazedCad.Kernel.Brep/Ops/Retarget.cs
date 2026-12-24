@@ -75,7 +75,10 @@ internal static class Retarget
         // bend it has at its end (see Carried).
         double reach = 12 * Math.Abs(along);
         Surface basis = s;
-        if (s is ExtrusionSurface { Basis: BSpline3 side } swept && Carried(side, reach) is { } longer)
+        // (Not a spline that comes round to itself smoothly: its face is the whole ring, with nothing beyond it to
+        // reach, and carried on the surface would lie over itself at the join.)
+        if (s is ExtrusionSurface { Basis: BSpline3 round } ring && Ring(round)) { u0 = round.First; u1 = round.Last; }   // (the whole ring, whatever stretch of it the face is)
+        else if (s is ExtrusionSurface { Basis: BSpline3 side } swept && Carried(side, reach) is { } longer)
         {
             basis = new ExtrusionSurface(longer, swept.D);
             u0 = Math.Min(u0, longer.First); u1 = Math.Max(u1, longer.Last);
@@ -114,6 +117,14 @@ internal static class Retarget
     /// would jump at the join.
     /// </remarks>
     /// <param name="reach">How long each piece is, about.</param>
+    /// <summary>Whether a spline ends where it starts, running the same way there.</summary>
+    internal static bool Ring(BSpline3 c)
+    {
+        if (!c.ComesRound) return false;
+        Vec3d from = c.Deriv(c.First).Normalized(), to = c.Deriv(c.Last).Normalized();
+        return Vec3d.Dot(from, to) > 0 && Vec3d.Cross(from, to).Length <= 1e-9;
+    }
+
     internal static BSpline3? Carried(BSpline3 c, double reach)
     {
         int p = c.Degree, n = c.Poles.Length;
@@ -223,7 +234,48 @@ internal static class Retarget
             double height = Vec3d.Dot(round.O - neutral.Point, pull), rise = Vec3d.Dot(round.C, pull);
             return new ConeSurface(round.O, round.A, round.B, round.C, 1 + slope * height / radius, slope * rise / radius);
         }
-        throw NotYet("only flat faces, and cylinders standing along the pull direction, can be drafted");
+        // The side of an extruded spline, standing along the pull direction (v198): each of its straight lines leans
+        // in or out about the point where it passes the neutral plane, so at every height the outline is the spline
+        // moved off itself by the height times the tangent of the angle. That is the wall a tapered extrude makes: the
+        // straight lines between two such outlines, one below the face and one above it, each a spline that follows
+        // the spline moved off itself to within 0.0000000002 mm (see Followed).
+        if (f.Surface is ExtrusionSurface { Basis: BSpline3 spline } wall && Vec3d.Cross(wall.D.Normalized(), pull).Length <= 1e-12)
+        {
+            if (Vec3d.Cross(neutral.Normal.Normalized(), pull).Length > 1e-12) throw NotYet("a spline side can be drafted only from a neutral plane square to the pull direction");
+            var chords = f.Loops.SelectMany(PlaneSplit.Chords).ToList();
+            double v0 = chords.Min(x => x.A.Y), v1 = chords.Max(x => x.A.Y), more = 0.05 * (v1 - v0);
+            // (Which way is out: the natural normal, rate × along, or against it.)
+            double side = f.Sense ? 1 : -1, tan = Math.Tan(angle);
+            Vec3d along = wall.D;
+            // How far off the spline, along its natural normal, at a height: its outside leans in by the height above the plane.
+            double Off(double v) => -side * tan * Vec3d.Dot(spline.At(spline.First) + along * v - neutral.Point, pull);
+            // Leaning, the side has to reach the faces beside it, which seldom end where they did: the spline is
+            // carried on past its ends as a moved side's is (see Grown), unless it comes round to itself.
+            if (!Ring(spline) && Carried(spline, 12 * Math.Max(Math.Abs(Off(v0 - more)), Math.Abs(Off(v1 + more)))) is { } longer) spline = longer;
+            double a = spline.First, b = spline.Last;
+            var places = Enumerable.Range(0, 65 * spline.Spans + 1).Select(i => a + (b - a) * i / (65 * spline.Spans)).ToList();
+            if (places.Any(u => Math.Abs(Vec3d.Dot(spline.Deriv(u).Normalized(), pull)) > 1e-12)) throw NotYet("a spline side that does not stand square on the neutral plane cannot be drafted");
+            Curve3 Outline(double v)
+            {
+                double off = Off(v);
+                if (Math.Abs(off) <= 1e-13) return spline.Transformed(Mat4d.Translate(along * v));
+                Vec3d Normal(double u, out Vec3d turns)
+                {
+                    Vec3d cross = Vec3d.Cross(spline.Deriv(u), along), bent = Vec3d.Cross(spline.Deriv2(u), along);
+                    var n = cross / cross.Length;
+                    turns = (bent - n * Vec3d.Dot(bent, n)) / cross.Length;
+                    return n;
+                }
+                Vec3d Rate(double u) { Normal(u, out var turns); return spline.Deriv(u) + turns * off; }
+                // (Moved off itself further than it bends, the outline would fold over.)
+                if (places.Any(u => { var rate = spline.Deriv(u); return !(Vec3d.Dot(Rate(u), rate) > 1e-3 * rate.LengthSquared); }))
+                    throw new KernelException("It does not fit: the side would lean in further than it bends.");
+                return Followed.Spline(u => spline.At(u) + along * v + Normal(u, out _) * off, Rate, null, a, b, spline.Breaks(a, b), 2e-10,
+                    () => NotYet("a spline side's outline, leaning, cannot be followed closely enough"));
+            }
+            return new LoftSurface(new[] { Outline(v0 - more), Outline(v1 + more) }, new[] { a, a }, new[] { b, b }, new double[] { 0, 1 }, 1);
+        }
+        throw NotYet("only flat faces, cylinders and spline sides standing along the pull direction can be drafted");
     }
 
     /// <summary>
@@ -903,13 +955,16 @@ internal static class Retarget
                 return Vec3d.Distance(made.At(made.T0), v0.P) <= tol && Vec3d.Distance(made.At(made.T1), v1.P) <= tol;
             }
 
-            // One of the two flat: the cut of the other by its plane.
+            // One of the two flat: the cut of the other by its plane. Or one of them made of straight lines (the side of an
+            // extruded spline moved in, a leaning wall) and the other round: the cut each line makes, by formula (v198;
+            // followed point by point instead, such a curve wants thousands of points before a spline through them
+            // lies as close to both faces as an edge must, and was given up).
             var flat = two[0] as PlaneSurface ?? two[1] as PlaneSurface;
-            if (flat != null)
+            var lined = flat == null ? two.FirstOrDefault(x => Ruled.Has(x)) : null;
+            if (flat != null || lined != null)
             {
-                var other = ReferenceEquals(two[0], flat) ? two[1] : two[0];
-                var n = Vec3d.Cross(flat.X, flat.Y).Normalized();
-                // The stretch of the other surface to look at: about where its face was and where the corners are now.
+                var other = lined ?? (ReferenceEquals(two[0], flat) ? two[1] : two[0]);
+                // The stretch of that surface to look at: about where its face was and where the corners are now.
                 var side = sides.First(x => ReferenceEquals(Now(x.F), other));
                 double uLow = double.MaxValue, uHigh = double.MinValue, vLow = double.MaxValue, vHigh = double.MinValue;
                 void Reach(Vec2d uv) { uLow = Math.Min(uLow, uv.X); uHigh = Math.Max(uHigh, uv.X); vLow = Math.Min(vLow, uv.Y); vHigh = Math.Max(vHigh, uv.Y); }
@@ -918,8 +973,26 @@ internal static class Retarget
                 var hint = side.C.Pcurve.At(e.T0 + 0.5 * span);
                 Reach(other.Inverse(v0.P, hint)); Reach(other.Inverse(v1.P, hint));
                 double du = 0.5 * (uHigh - uLow) + 1e-3, dv = 0.5 * (vHigh - vLow) + 1e-3;
-                List<Curve3> cuts;
-                try { cuts = Sections.Of(other, n, Vec3d.Dot(n, flat.O), uLow - du, uHigh + du, vLow - dv, vHigh + dv, tol: 0.1 * tol); }
+                List<Curve3> cuts = new();
+                try
+                {
+                    if (flat != null)
+                    {
+                        var n = Vec3d.Cross(flat.X, flat.Y).Normalized();
+                        cuts = Sections.Of(other, n, Vec3d.Dot(n, flat.O), uLow - du, uHigh + du, vLow - dv, vHigh + dv, tol: 0.1 * tol);
+                        if (cuts.Count == 0 && other is OffsetSurface) cuts = Ruled.PlaneSections(other, n, Vec3d.Dot(n, flat.O), uLow - du, uHigh + du, vLow - dv, vHigh + dv, 0.1 * tol) ?? cuts;
+                    }
+                    else
+                    {
+                        var round = ReferenceEquals(two[0], other) ? two[1] : two[0];
+                        cuts = round switch
+                        {
+                            CylinderSurface or ConeSurface or SphereSurface => Ruled.SquareSections(other, round, uLow - du, uHigh + du, vLow - dv, vHigh + dv, 0.1 * tol),
+                            TorusSurface => Ruled.PolySections(other, round, uLow - du, uHigh + du, vLow - dv, vHigh + dv, 0.1 * tol, null),
+                            _ => null,
+                        } ?? cuts;
+                    }
+                }
                 catch (KernelException) { cuts = new(); }
                 Edge? best = null;
                 double bestOff = double.MaxValue;
