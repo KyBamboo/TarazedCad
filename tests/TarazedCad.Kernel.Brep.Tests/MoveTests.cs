@@ -279,4 +279,46 @@ public static class MoveTests
         Assert.True(Vec3d.Distance(x.Min, y.Min) < 1e-6 && Vec3d.Distance(x.Max, y.Max) < 1e-6, $"{what}: from {x.Min} to {x.Max}, not {y.Min} to {y.Max}");
         Assert.Equal(0, K.OpenEdges(b.Tessellate(made, TessellationOptions.Default)), what + ": open edges of its mesh");
     }
+
+    [Test]
+    public static void ARingsSeamsStayItsOwnLines()
+    {
+        // A ring has two seams: round the tube, and round the ring the long way. A cut that ends on either (the
+        // edge of another body the ring is joined to or cut from) has its end kept on that seam's own line when
+        // the ring is hollowed or made thinner or thicker; stepped straight onto its two faces it came down to one
+        // side, and the seam "would no longer be one of its surface's own lines" (v199). Each body is held to the
+        // same thing made another way (FaceMoveSurveyTests.RingCase). OpenCascade's own answers to these are not
+        // right: a frustum with a ring hollowed is 11.8 mm³ off, and two rings joined and hollowed come out with
+        // the smaller ring solid (267 mm³).
+        string[] names = PairTests.Targets.Select(x => x.Name).ToArray();
+        foreach (var (target, with, asks) in new[]
+        {
+            ("frustum", true, new[] { "shell, top open", "shell, closed", "ring's faces out", "ring's faces in" }),
+            ("frustum", false, new[] { "ring's faces out", "ring's faces in" }),
+            ("ring", true, new[] { "shell, closed", "ring's faces in" }),
+            ("knob", false, new[] { "shell, closed", "ring's faces in" }),
+        })
+        {
+            var told = FaceMoveSurveyTests.RingCase(Array.IndexOf(names, target), with);
+            foreach (string ask in asks)
+            {
+                var (_, moved, made, note) = told.Single(x => x.Ask == ask);
+                string what = $"{target} {(with ? "with" : "less")} ring, {ask}";
+                Assert.True(moved != null && made != null, $"{what}: {note}");
+                Assert.RelNear(made!.Value, moved!.Value, 2e-7, what);
+            }
+        }
+        // Two rings joined, the larger one made thicker by 0.5 (the other way about from the above, where it is
+        // the ring put on that changes): a ring of that thickness made from scratch, with the smaller put on.
+        var b = K.Brep;
+        int ring = Array.IndexOf(names, "ring"), tool = Array.FindIndex(PairTests.Tools, x => x.Name == "ring");
+        var (_, large, small) = PairTests.Pair(1000, (ring * 6 + tool) * 4 + 2);
+        var joined = (BrepShape)b.Boolean(BooleanOp.Union, large, new[] { small });
+        var tube = (TorusSurface)((BrepShape)large).Faces.First().Surface;
+        var its = Enumerable.Range(0, joined.Faces.Count()).Where(k => joined.Faces.ElementAt(k).Surface is TorusSurface t && Math.Abs(t.R - tube.R) < 1e-9).ToList();
+        var thicker = b.OffsetFaces(joined, its, 0.5);
+        K.Check(thicker, "two rings joined, the larger made thicker");
+        Assert.RelNear(b.MassProperties(b.Boolean(BooleanOp.Union, b.Torus(new Frame3d(tube.O, tube.A, tube.B), tube.R, tube.Rt + 0.5), new[] { small })).Volume,
+            b.MassProperties(thicker).Volume, 2e-7, "two rings joined, the larger made thicker");
+    }
 }

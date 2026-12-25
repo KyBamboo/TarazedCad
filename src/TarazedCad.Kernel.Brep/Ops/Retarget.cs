@@ -697,11 +697,20 @@ internal static class Retarget
         // where stepping straight onto its two faces takes it, it stays at the old u and the seam would have to
         // cross the wall on a slant: "a face's seam would no longer be one of its surface's own lines".) Both ends
         // fixed by other faces, and to different u, is a seam that cannot stay one: that is still declined.
-        (Face F, Line2 Line)? PlainSeam(Edge e)
+        //
+        // A ring has a second seam, round it the long way, where its v starts again: a line of constant v, and the
+        // same holds for it with u and v changed about (v199). And the far end may have no other face at all: the
+        // place where a ring's two seams cross, or a pole. Nothing holds that end, so the seam keeps its own old
+        // line, and this end is where that line meets the one other face here. (A ring cut by a ball, the ring
+        // then made thinner: the cut moves along the ring a long way, and its end stepped straight onto the two
+        // faces came down 0.8 of a radian off the seam.)
+        (Face F, Line2 Line, bool Across)? PlainSeam(Edge e)
         {
             if (e.IsDegenerate || ReferenceEquals(e.V0, e.V1) || !facesBy.TryGetValue(e, out var sides) || sides.Count != 2 || !ReferenceEquals(sides[0].F, sides[1].F)) return null;
             if (!Moved(sides[0].F) || Now(sides[0].F) is OffsetSurface || sides[0].C.Pcurve is not Line2 line) return null;
-            return Math.Abs(line.D.X) <= 1e-12 * Math.Abs(line.D.Y) ? (sides[0].F, line) : null;
+            if (Math.Abs(line.D.X) <= 1e-12 * Math.Abs(line.D.Y)) return (sides[0].F, line, false);
+            // (Across: along u, at one v.)
+            return Now(sides[0].F) is TorusSurface && Math.Abs(line.D.Y) <= 1e-12 * Math.Abs(line.D.X) ? (sides[0].F, line, true) : null;
         }
         Vec3d? AtSeamEnd(Vertex v)
         {
@@ -714,18 +723,22 @@ internal static class Retarget
                 var far = ReferenceEquals(e.V0, v) ? e.V1 : e.V0;
                 var mine = Others(v);
                 int fixing = Others(far).Count;
-                if (mine.Count != 1 || fixing < 1) continue;
+                if (mine.Count != 1) continue;
                 var from = seam.Line.At(ReferenceEquals(e.V0, v) ? e.T0 : e.T1);
+                // (The seam's own parameter, which stays, and the one along it: u and v, or v and u for a seam across.)
+                double Kept(Vec2d uv) => seam.Across ? uv.Y : uv.X;
+                double Along(Vec2d uv) => seam.Across ? uv.X : uv.Y;
+                Vec3d At(double kept, double along) => seam.Across ? surface.At(along, kept) : surface.At(kept, along);
                 // The u of the fixed end's new place, counted on from the seam's old u. Or, where the far end is as
                 // free as this one (one other face at each: a hole bored into a dome, its wall's seam running from
                 // the dome to the hole's flat end), the seam's old u, for both: each end stepped straight onto its
                 // two faces lands a little to one side or the other (the nearest place of a curve that is not
                 // square to the seam there), the two at different u, and the seam "would no longer be one of its
                 // surface's own lines" though nothing holds either end off the old one.
-                double u = fixing >= 2 ? surface.Inverse(V(far).P, seam.Line.At(ReferenceEquals(e.V0, far) ? e.T0 : e.T1)).X : from.X;
+                double u = fixing >= 2 ? Kept(surface.Inverse(V(far).P, seam.Line.At(ReferenceEquals(e.V0, far) ? e.T0 : e.T1))) : Kept(from);
                 var (first, near) = mine[0];
-                double Height(double w) { var p = surface.At(u, w); near = first.Inverse(p, near); return first.Offset(p, near); }
-                double w = from.Y, reach = Math.Abs(seam.Line.D.Y) * (e.T1 - e.T0), step = 1e-6 * reach;
+                double Height(double w) { var p = At(u, w); near = first.Inverse(p, near); return first.Offset(p, near); }
+                double w = Along(from), reach = Math.Abs(Along(seam.Line.D)) * (e.T1 - e.T0), step = 1e-6 * reach;
                 for (int it = 0; it < 60; it++)
                 {
                     double h = Height(w);
@@ -734,7 +747,7 @@ internal static class Retarget
                     if (!(Math.Abs(slope) > 0)) return null;
                     w -= Math.Clamp(h / slope, -0.25 * reach, 0.25 * reach);
                 }
-                var found = surface.At(u, w);
+                var found = At(u, w);
                 var back = first.Inverse(found, near);
                 return Vec3d.Distance(first.At(back.X, back.Y), found) <= tol ? found : null;
             }
