@@ -111,6 +111,22 @@ internal static class Ruled
                 },
             };
         }
+        // A cylinder or a cone: its own lines, round and round (no end in u; the caller says which stretch). Not
+        // among the surfaces Has answers for: where two bodies are joined these have older ways of their own, and
+        // this is asked for only where a face mover's edge could not be followed otherwise (see Retarget.Between).
+        if (surface is CylinderSurface or ConeSurface)
+            return new Lines
+            {
+                Surface = surface, First = double.NegativeInfinity, Last = double.PositiveInfinity,
+                At = (double u, out Vec3d a, out Vec3d da, out Vec3d across, out Vec3d dacross) =>
+                {
+                    // (Straight in v: the point at v is a + v·across, and how across turns with u is the
+                    // difference of ∂u between v = 1 and v = 0.)
+                    surface.Eval(u, 0, out a, out da, out across);
+                    surface.Eval(u, 1, out _, out var further, out _);
+                    dacross = further - da;
+                },
+            };
         return null;
     }
 

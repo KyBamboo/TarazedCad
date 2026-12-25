@@ -580,6 +580,25 @@ public sealed class BSpline3 : Curve3
     private int? _spans;
 
     /// <summary>Whether the spline ends where it starts.</summary>
+    /// <summary>
+    /// The same closed curve made to begin (and end) at another of its places: its stretch from there to its old
+    /// end, then on from its old beginning back to there, as one curve whose parameter runs on from t for the
+    /// curve's whole length of parameter. Null where the curve does not close, has weights, or cannot be cut there.
+    /// </summary>
+    internal BSpline3? BeginningAt(double t)
+    {
+        if (!ComesRound || Weights != null) return null;
+        double span = Last - First;
+        if (t <= First + 1e-12 * span || t >= Last - 1e-12 * span) return this;
+        if (Part(t, Last) is not { } first || Part(First, t) is not { } second || first.Degree != second.Degree) return null;
+        // (Joined end to beginning: the knot they share is kept as often as the degree, which holds the two
+        // together and no more; the second's first pole is the first's last.)
+        double shift = first.Last - second.First;
+        var knots = first.Knots.Take(first.Knots.Length - 1).Concat(second.Knots.Skip(second.Degree + 1).Select(k => k + shift)).ToArray();
+        var poles = first.Poles.Concat(second.Poles.Skip(1)).ToArray();
+        return new BSpline3(first.Degree, knots, poles);
+    }
+
     internal bool ComesRound => _comesRound ??= Vec3d.Distance(At(First), At(Last)) <= 1e-9 * (1 + At(First).Length);
     private bool? _comesRound;
 

@@ -321,4 +321,55 @@ public static class MoveTests
         Assert.RelNear(b.MassProperties(b.Boolean(BooleanOp.Union, b.Torus(new Frame3d(tube.O, tube.A, tube.B), tube.R, tube.Rt + 0.5), new[] { small })).Volume,
             b.MassProperties(thicker).Volume, 2e-7, "two rings joined, the larger made thicker");
     }
+
+    [Test]
+    public static void ARingOnACupOrAPipeOffToOneSide()
+    {
+        // A ring that only just comes out of the side of a cup (a cone) or a pipe (a cylinder), for part of the way
+        // round: where it comes out, the two meet at next to no angle, and so do their insides when the body is
+        // hollowed. The edge between the insides is had along the cup's own straight lines, by formula at each
+        // line (v200); stepped point by point onto both faces it was refused ("an edge would become a curve that
+        // could not be followed"). Each body is held to the same thing made another way (RingCase).
+        var b = K.Brep;
+        Frame3d At(double x, double y, double z) => new(new Vec3d(x, y, z), Vec3d.UnitX, Vec3d.UnitY);
+        var cup = b.Cone(Frame3d.XY, 25, 17, 40);
+        var pipe = b.Cylinder(Frame3d.XY, 21, 40);
+        foreach (var (name, body, ring, with, asks) in new (string, Shape, Shape, bool, string[])[]
+        {
+            ("cup, ring off in y", cup, b.Torus(At(0, 3, 18), 17, 4.5), true, new[] { "shell, top open", "shell, closed", "ring's faces in" }),
+            ("cup, ring off in x and y", cup, b.Torus(At(2, 2, 18), 17, 4.5), true, new[] { "shell, top open", "shell, closed" }),
+            ("pipe, ring off in y", pipe, b.Torus(At(0, 3, 20), 17, 4.5), true, new[] { "shell, top open", "shell, closed" }),
+            ("cup, groove off in y", cup, b.Torus(At(0, 3, 18), 21, 4.5), false, new[] { "ring's faces out", "ring's faces in" }),
+        })
+        {
+            var told = FaceMoveSurveyTests.RingCase(body, ring, with);
+            foreach (string ask in asks)
+            {
+                var (_, moved, made, note) = told.Single(x => x.Ask == ask);
+                Assert.True(moved != null && made != null, $"{name}, {ask}: {note}");
+                Assert.RelNear(made!.Value, moved!.Value, 2e-7, $"{name}, {ask}");
+            }
+        }
+    }
+
+    [Test]
+    public static void ARingWithABlockCutFromItIsHollowed()
+    {
+        // The survey's ring less block (54): the block's flat sides cut the ring's tube in closed curves that are
+        // no circles, and an edge of the hollow runs across the place such a curve happens to begin at. The curve
+        // is made to begin at the edge's first corner instead (v200); before, it was left to be stepped point by
+        // point and the shell refused. Held to the same thing made another way: what is hollow is a ring 0.8
+        // thinner, less the block grown by 0.8 on every side. (OpenCascade's own answer is 153 mm³ off.)
+        var b = K.Brep;
+        int ring = Array.FindIndex(PairTests.Targets, x => x.Name == "ring"), block = Array.FindIndex(PairTests.Tools, x => x.Name == "block");
+        var (_, whole, tool) = PairTests.Pair(1000, (ring * 6 + block) * 4 + 2);
+        var body = b.Boolean(BooleanOp.Subtract, whole, new[] { tool });
+        var hollowed = b.Shell(body, new List<int>(), 0.8);
+        K.Check(hollowed, "ring less block, hollowed");
+        var tube = (TorusSurface)((BrepShape)whole).Faces.First().Surface;
+        var thinner = b.Torus(new Frame3d(tube.O, tube.A, tube.B), tube.R, tube.Rt - 0.8);
+        var grown = b.OffsetFaces(tool, Enumerable.Range(0, ((BrepShape)tool).Faces.Count()).ToList(), 0.8);
+        double hollow = b.MassProperties(b.Boolean(BooleanOp.Subtract, thinner, new[] { grown })).Volume;
+        Assert.RelNear(b.MassProperties(body).Volume - hollow, b.MassProperties(hollowed).Volume, 2e-7, "ring less block, hollowed");
+    }
 }

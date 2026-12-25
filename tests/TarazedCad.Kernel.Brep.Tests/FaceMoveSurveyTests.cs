@@ -134,11 +134,17 @@ public static class FaceMoveSurveyTests
     /// </summary>
     internal static List<(string Ask, double? Moved, double? Made, string Note)> RingCase(int target, bool with)
     {
+        int ring = Array.FindIndex(PairTests.Tools, x => x.Name == "ring");
+        var (_, a, moved) = PairTests.Pair(1000, (target * 6 + ring) * 4 + 2);
+        return RingCase(a, moved, with);
+    }
+
+    /// <summary>The same for any body and any ring (a torus, where it is to be).</summary>
+    internal static List<(string Ask, double? Moved, double? Made, string Note)> RingCase(Shape a, Shape moved, bool with)
+    {
         var b = K.Brep;
         var list = new List<(string, double?, double?, string)>();
-        int ring = Array.FindIndex(PairTests.Tools, x => x.Name == "ring");
         var how = with ? BooleanOp.Union : BooleanOp.Subtract;
-        var (_, a, moved) = PairTests.Pair(1000, (target * 6 + ring) * 4 + 2);
         var body = (BrepShape)b.Boolean(how, a, new[] { moved });
         var tube = (TorusSurface)((BrepShape)moved).Faces.First().Surface;
         Shape Ring(double minor) => b.Torus(new Frame3d(tube.O, tube.A, tube.B), tube.R, minor);
@@ -161,8 +167,14 @@ public static class FaceMoveSurveyTests
             if (open && (top.Count == 0 || top.Count != topAlone.Count)) { list.Add((ask, null, null, "the top is not the body's own alone")); continue; }
             // (Where rounds lead up to the top, moving them takes the top along (see Offset Face and rounds): the
             // body's own part with its top left open cannot be made by moving faces, and there is no second way.)
-            if (open && b.MassProperties(b.OffsetFaces(a, Enumerable.Range(0, count).Where(k => !topAlone.Contains(k)).ToList(), -0.8)).Volume
-                <= b.MassProperties(b.OffsetFaces(a, Enumerable.Range(0, count).ToList(), -0.8)).Volume * (1 + 1e-9)) { list.Add((ask, null, null, "rounds take the top along")); continue; }
+            bool along = false;
+            try
+            {
+                along = open && b.MassProperties(b.OffsetFaces(a, Enumerable.Range(0, count).Where(k => !topAlone.Contains(k)).ToList(), -0.8)).Volume
+                    <= b.MassProperties(b.OffsetFaces(a, Enumerable.Range(0, count).ToList(), -0.8)).Volume * (1 + 1e-9);
+            }
+            catch (KernelException) { }
+            if (along) { list.Add((ask, null, null, "rounds take the top along")); continue; }
             Tell(ask, () => b.Shell(body, open ? top : new List<int>(), 0.8), () => v0 - Inside(open));
         }
         var faces = body.Faces.ToList();

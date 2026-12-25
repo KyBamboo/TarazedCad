@@ -968,6 +968,51 @@ internal static class Retarget
                 return Vec3d.Distance(made.At(made.T0), v0.P) <= tol && Vec3d.Distance(made.At(made.T1), v1.P) <= tol;
             }
 
+            // Of the curves the two surfaces meet in, the stretch from corner to corner that lies nearest to where
+            // the old edge's middle and first quarter now are; either way along each curve. A curve that closes on
+            // itself (not a circle or an ellipse, whose parameter goes on round) is first made to begin at the
+            // first corner, so that a stretch across the place it happened to begin at can be told as well, and an
+            // edge that goes all the way round (v200).
+            Edge? Chosen(List<Curve3> cuts)
+            {
+                Edge? best = null;
+                double bestOff = double.MaxValue;
+                foreach (var cut in cuts)
+                    foreach (var way in new[] { cut, Backwards(cut) })
+                    {
+                        if (way == null) continue;
+                        var curve = way;
+                        double t0 = curve.ParamOf(v0.P, double.NaN);
+                        if (Vec3d.Distance(curve.At(t0), v0.P) > tol) continue;
+                        double t1;
+                        if (curve is Ellipse3)
+                        {
+                            t1 = whole ? t0 + MathX.TwoPi : curve.ParamOf(v1.P, t0);
+                            while (t1 <= t0 + 1e-12) t1 += MathX.TwoPi;
+                            while (t1 > t0 + MathX.TwoPi + 1e-12) t1 -= MathX.TwoPi;
+                        }
+                        else if (curve is BSpline3 { ComesRound: true } round)
+                        {
+                            if (round.BeginningAt(t0) is not { } again) continue;
+                            curve = again;
+                            t0 = again.First;
+                            t1 = whole ? again.Last : again.ParamOf(v1.P, 0.5 * (again.First + again.Last));
+                            if (!(t1 > t0)) continue;
+                        }
+                        else
+                        {
+                            if (whole) continue;
+                            t1 = curve.ParamOf(v1.P, t0);
+                            if (!(t1 > t0)) continue;
+                        }
+                        if (Vec3d.Distance(curve.At(t1), v1.P) > tol) continue;
+                        var made = new Edge(curve, t0, t1, v0, v1);
+                        double off = Vec3d.Distance(made.At(0.5 * (t0 + t1)), guide) + Vec3d.Distance(made.At(0.75 * t0 + 0.25 * t1), quarter);
+                        if (off < bestOff && Good(made)) { best = made; bestOff = off; }
+                    }
+                return best;
+            }
+
             // One of the two flat: the cut of the other by its plane. Or one of them made of straight lines (the side of an
             // extruded spline moved in, a leaning wall) and the other round: the cut each line makes, by formula (v198;
             // followed point by point instead, such a curve wants thousands of points before a spline through them
@@ -1007,23 +1052,7 @@ internal static class Retarget
                     }
                 }
                 catch (KernelException) { cuts = new(); }
-                Edge? best = null;
-                double bestOff = double.MaxValue;
-                foreach (var cut in cuts)
-                    foreach (var curve in new[] { cut, Backwards(cut) })
-                    {
-                        if (curve == null) continue;
-                        double t0 = curve.ParamOf(v0.P, double.NaN);
-                        if (Vec3d.Distance(curve.At(t0), v0.P) > tol) continue;
-                        double t1 = whole ? t0 + MathX.TwoPi : curve.ParamOf(v1.P, t0);
-                        if (curve is Ellipse3) { while (t1 <= t0 + 1e-12) t1 += MathX.TwoPi; while (t1 > t0 + MathX.TwoPi + 1e-12) t1 -= MathX.TwoPi; }
-                        else if (whole || !(t1 > t0)) continue;
-                        if (Vec3d.Distance(curve.At(t1), v1.P) > tol) continue;
-                        var made = new Edge(curve, t0, t1, v0, v1);
-                        double off = Vec3d.Distance(made.At(0.5 * (t0 + t1)), guide) + Vec3d.Distance(made.At(0.75 * t0 + 0.25 * t1), quarter);
-                        if (off < bestOff && Good(made)) { best = made; bestOff = off; }
-                    }
-                if (best != null) return best;
+                if (Chosen(cuts) is { } best) return best;
             }
 
             // Otherwise: points of the old edge, each stepped onto both faces. The points are taken between the
@@ -1131,6 +1160,37 @@ internal static class Retarget
                     break;
                 }
                 for (int m = more.Count - 1; m >= 0; m--) points.Insert(more[m].At, more[m].Point);
+            }
+            // Not followed that way. Where one of the two is a cylinder or a cone, the curve it meets a round face
+            // in can be had along its own straight lines, by formula at each line (Ruled, as for a spline side),
+            // and the edge is the stretch of it between the corners (v200). A ring joined onto a cup off to one
+            // side, the cup hollowed: where the ring only just comes out of the cup's side the two insides meet
+            // at next to no angle, points stepped onto both land a little here and a little there, and no number
+            // of them made a curve that lay as close to both as an edge must.
+            if (two.FirstOrDefault(x => x is CylinderSurface or ConeSurface) is { } straight)
+            {
+                var other = ReferenceEquals(two[0], straight) ? two[1] : two[0];
+                var side = sides.First(x => ReferenceEquals(Now(x.F), straight));
+                // The stretch of the cylinder or cone to look at: two turns about the old edge's middle (so that
+                // a curve is whole in it wherever round the face it lies), and along it as far as the face went
+                // and the corners now are, and half as far again.
+                double about = side.C.Pcurve.At(e.T0 + 0.5 * span).X, vLow = double.MaxValue, vHigh = double.MinValue;
+                foreach (var l in side.F.Loops)
+                    foreach (var (a, b) in PlaneSplit.Polygon(l)) { vLow = Math.Min(vLow, Math.Min(a.Y, b.Y)); vHigh = Math.Max(vHigh, Math.Max(a.Y, b.Y)); }
+                foreach (var corner in new[] { v0.P, v1.P }) { double v = straight.Inverse(corner, new Vec2d(about, 0.5 * (vLow + vHigh))).Y; vLow = Math.Min(vLow, v); vHigh = Math.Max(vHigh, v); }
+                double dv = 0.5 * (vHigh - vLow) + 1e-3;
+                List<Curve3>? cuts = null;
+                try
+                {
+                    cuts = other switch
+                    {
+                        TorusSurface => Ruled.PolySections(straight, other, about - MathX.TwoPi, about + MathX.TwoPi, vLow - dv, vHigh + dv, 0.1 * tol, null),
+                        CylinderSurface or ConeSurface or SphereSurface => Ruled.SquareSections(straight, other, about - MathX.TwoPi, about + MathX.TwoPi, vLow - dv, vHigh + dv, 0.1 * tol),
+                        _ => null,
+                    };
+                }
+                catch (KernelException) { }
+                if (cuts != null && Chosen(cuts) is { } along) return along;
             }
             throw NotYet("an edge would become a curve that could not be followed");
         }
